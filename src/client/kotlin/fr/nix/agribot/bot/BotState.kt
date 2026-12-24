@@ -191,13 +191,20 @@ data class BotStateData(
     fun reset() {
         state = BotState.IDLE
         currentStationIndex = 0
+        totalStations = 0
         stationsCompleted = 0
+        sessionStartTime = 0
+        needsWaterRefill = false
         lastActionTime = 0
         errorMessage = ""
         errorType = ErrorType.NONE
         errorRetryCount = 0
         isWaterOnlySession = false
         waterRefillsRemaining = 0
+        cycleStartTime = 0
+        positionBeforeTeleport = null
+        isFirstStationOfSession = true
+        pauseEndTime = 0
         isEventPause = false
         canReconnectAfterEvent = true
         forceFullWaterRefill = false

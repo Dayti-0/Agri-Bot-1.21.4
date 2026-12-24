@@ -88,9 +88,9 @@ object PreConnectionTimer {
             if (config.isServerRestartPeriod()) {
                 val waitTime = config.getTimeUntilRestartEnd()
                 if (waitTime > 0) {
-                    // Reporter la connexion a 6h30
+                    // Reporter la connexion a 6h40
                     timerEndTime = currentTime + waitTime
-                    logger.info("Periode de redemarrage serveur - connexion reportee a 6h30 (attente ${waitTime / 60000} min)")
+                    logger.info("Periode de redemarrage serveur - connexion reportee a 6h40 (attente ${waitTime / 60000} min)")
                     return
                 }
             }

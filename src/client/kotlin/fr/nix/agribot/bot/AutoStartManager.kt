@@ -82,6 +82,12 @@ object AutoStartManager {
                 autoStartEnabled = false
                 waitCounter = 0
 
+                // La connexion lancee par AgriBot a pu echouer, et le joueur aller ailleurs entre-temps
+                if (!ServerConnector.isOnConfiguredServer()) {
+                    logger.warn("Demarrage automatique annule: le joueur n'est pas sur ${AgriBotClient.config.serverAddress}")
+                    return
+                }
+
                 // Verifier que la configuration est complete avant de demarrer
                 val config = AgriBotClient.config
                 val startupErrors = config.getStartupErrors()

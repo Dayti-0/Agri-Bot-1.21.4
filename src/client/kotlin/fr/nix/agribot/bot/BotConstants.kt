@@ -55,6 +55,12 @@ object BotConstants {
     /** Delai de reconnexion en minutes apres une deconnexion anticipee (plantes pas pretes) */
     const val EARLY_DISCONNECT_RECONNECT_DELAY_MINUTES = 30
 
+    /** Nombre d'echecs de suite sur une station avant de passer a la suivante */
+    const val MAX_STATION_FAILURES = 3
+
+    /** Nombre max de verifications du sneak avant de declarer la plantation impossible */
+    const val MAX_SNEAK_CHECKS = 25  // 25 x 200ms = 5 secondes max
+
     // ==================== SEAUX / EAU ====================
 
     /** Nombre max de verifications pour le remplissage des seaux */
@@ -65,6 +71,15 @@ object BotConstants {
 
     /** Nombre max de verifications pour le versement d'eau */
     const val MAX_WATER_POURING_CHECKS = 100  // 100 ticks = 5 secondes max
+
+    /** Nombre max de /eau sans effet avant de declarer une erreur (environ 2 minutes) */
+    const val MAX_FAILED_REFILLS = 12
+
+    /** Nombre max de clics sans effet pour vider les seaux restants en fin de session */
+    const val MAX_EMPTYING_ATTEMPTS = 5
+
+    /** Nombre max de menus ouverts par erreur pendant le versement d'eau d'une station */
+    const val MAX_MENUS_DURING_WATER = 10
 
     /** Limite de seaux utilises par station (securite) */
     const val MAX_BUCKETS_PER_STATION = 50
@@ -77,7 +92,7 @@ object BotConstants {
     /** Intervalle de verification periodique de la connexion (ticks) - 5 secondes */
     const val CONNECTION_CHECK_INTERVAL = 100
 
-    /** Nombre max de tentatives de reconnexion avant abandon (circuit breaker) */
+    /** Nombre max de tentatives de reconnexion avant une longue pause (circuit breaker) */
     const val MAX_CONNECTION_RETRIES = 20
 
     /** Delai initial de retry (ticks) - 5 secondes */
@@ -85,6 +100,12 @@ object BotConstants {
 
     /** Delai max de retry (ticks) - 5 minutes */
     const val MAX_RETRY_DELAY_TICKS = 6000
+
+    /** Pause apres MAX_CONNECTION_RETRIES echecs (ticks) - 15 minutes */
+    const val CONNECTION_COOLDOWN_TICKS = 18000
+
+    /** Delai max avant de se reconnecter apres plusieurs erreurs de suite - 10 minutes */
+    const val MAX_ERROR_RETRY_DELAY_SECONDS = 600
 
     // ==================== GRAINES ====================
 
@@ -99,10 +120,10 @@ object BotConstants {
     /**
      * Convertit des millisecondes en ticks.
      */
-    fun msToTicks(ms: Int): Int = ms * TICKS_PER_SECOND / 1000
+    fun msToTicks(ms: Int): Int = (ms.toLong() * TICKS_PER_SECOND / 1000).toInt()
 
     /**
      * Convertit des ticks en millisecondes.
      */
-    fun ticksToMs(ticks: Int): Int = ticks * 1000 / TICKS_PER_SECOND
+    fun ticksToMs(ticks: Int): Long = ticks * 1000L / TICKS_PER_SECOND
 }

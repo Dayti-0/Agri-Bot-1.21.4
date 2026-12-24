@@ -17,11 +17,11 @@ data class AgriConfig(
     var loginPassword: String = "",
 
     // Plante selectionnee
-    var selectedPlant: String = "Brocoli",
-    var growthBoost: Float = 29f,
+    var selectedPlant: String = DEFAULT_PLANT,
+    var growthBoost: Float = DEFAULT_GROWTH_BOOST,
 
     // Stations (30 max, chaine vide = pas de station)
-    val stations: MutableList<String> = MutableList(30) { "" },
+    var stations: MutableList<String> = MutableList(STATION_COUNT) { "" },
 
     // Home pour le coffre de seaux (depot/recuperation)
     var homeCoffre: String = "coffre",
@@ -45,7 +45,7 @@ data class AgriConfig(
     // Duree de l'eau dans les stations (en minutes)
     // Valeurs possibles: 300 (5h), 340 (5h40), 380 (6h20), 420 (7h), 460 (7h40),
     //                    500 (8h20), 540 (9h), 580 (9h40), 620 (10h20), 660 (11h), 720 (12h)
-    var waterDurationMinutes: Int = 720,  // 12h par defaut
+    var waterDurationMinutes: Int = DEFAULT_WATER_DURATION,  // 12h par defaut
 
     // Delai avant le demarrage du bot (en minutes)
     // 0 = demarrage immediat, sinon le bot attend ce delai avant de commencer
@@ -99,6 +99,19 @@ data class AgriConfig(
         private val logger = LoggerFactory.getLogger("agribot")
         private val gson: Gson = GsonBuilder().setPrettyPrinting().create()
         private var instance: AgriConfig? = null
+
+        // Nombre de stations configurables
+        const val STATION_COUNT = 30
+
+        // Valeurs par defaut et limites
+        const val DEFAULT_PLANT = "Brocoli"
+        const val DEFAULT_GROWTH_BOOST = 29f
+        const val MAX_GROWTH_BOOST = 1000f
+        const val DEFAULT_WATER_DURATION = 720
+
+        // Redemarrage quotidien du serveur (en minutes depuis minuit): 5h40 a 6h40
+        const val RESTART_START_MINUTE = 340
+        const val RESTART_END_MINUTE = 400
 
         // Version du schema de configuration (incrementer lors de changements incompatibles)
         const val CONFIG_VERSION = 1
@@ -188,7 +201,8 @@ data class AgriConfig(
                 if (backupFile.exists()) {
                     val json = backupFile.readText()
                     val config = gson.fromJson(json, AgriConfig::class.java)
-                    if (config.validate()) {
+                    if (config != null) {
+                        config.repair()
                         logger.info("Configuration restauree depuis le backup")
                         return config
                     }
@@ -201,43 +215,54 @@ data class AgriConfig(
 
         /**
          * Charge la configuration depuis le fichier.
-         * Cree un backup avant le chargement et valide la configuration.
-         * En cas d'erreur, tente de restaurer depuis le backup.
+         * Une valeur invalide est corrigee seule: le reste (stations, homes, mot de passe) est garde.
+         * Un fichier illisible est mis de cote (agribot.json.corrompu), puis le backup est utilise.
          */
         fun load(): AgriConfig {
             val file = getConfigFile()
 
-            if (file.exists()) {
-                try {
-                    val json = file.readText()
-                    val loadedConfig = gson.fromJson(json, AgriConfig::class.java)
-
-                    // Valider la configuration chargee
-                    if (loadedConfig != null && loadedConfig.validate()) {
-                        instance = loadedConfig
-                        logger.info("Configuration chargee et validee depuis ${file.absolutePath}")
-                        // Creer un backup de la config valide
-                        createBackup()
-                    } else {
-                        // Configuration invalide, tenter la restauration
-                        logger.warn("Configuration invalide detectee, tentative de restauration depuis backup")
-                        instance = (restoreFromBackup() ?: AgriConfig().also {
-                            logger.warn("Restauration impossible, utilisation des valeurs par defaut")
-                        }).also { it.save() }
-                    }
-                } catch (e: Exception) {
-                    logger.error("Erreur lors du chargement de la config: ${e.message}")
-                    // Tenter la restauration depuis le backup
-                    instance = (restoreFromBackup() ?: AgriConfig().also {
-                        logger.warn("Utilisation des valeurs par defaut")
-                    }).also { it.save() }
-                }
-            } else {
+            if (!file.exists()) {
                 logger.info("Aucune configuration trouvee, creation des valeurs par defaut")
-                instance = AgriConfig().also { it.save() }
+                return AgriConfig().also {
+                    instance = it
+                    it.save()
+                }
             }
 
-            return instance!!
+            var repairs = emptyList<String>()
+            val loadedConfig = try {
+                gson.fromJson(file.readText(), AgriConfig::class.java)?.also { repairs = it.repair() }
+            } catch (e: Exception) {
+                logger.error("Erreur lors du chargement de la config: ${e.message}")
+                null
+            }
+
+            if (loadedConfig != null) {
+                instance = loadedConfig
+                if (repairs.isEmpty()) {
+                    // Creer un backup de la config valide
+                    createBackup()
+                } else {
+                    repairs.forEach { logger.warn("Configuration corrigee: $it") }
+                    loadedConfig.save()
+                }
+                logger.info("Configuration chargee depuis ${file.absolutePath}")
+                return loadedConfig
+            }
+
+            logger.warn("Configuration illisible, tentative de restauration depuis backup")
+            try {
+                JsonFiles.keepUnreadable(file)
+            } catch (e: Exception) {
+                logger.warn("Impossible de garder une copie de la config illisible: ${e.message}")
+            }
+            val restored = restoreFromBackup() ?: AgriConfig().also {
+                logger.warn("Restauration impossible, utilisation des valeurs par defaut")
+            }
+            instance = restored
+            // Pas de backup ici: il remplacerait le bon backup par le fichier illisible
+            restored.save(backup = false)
+            return restored
         }
 
         /**
@@ -250,64 +275,86 @@ data class AgriConfig(
 
     /**
      * Sauvegarde la configuration dans le fichier.
-     * Cree un backup avant la sauvegarde si la config actuelle est valide.
+     * @param backup Copier d'abord le fichier actuel dans agribot.json.backup
      */
-    fun save() {
+    @JvmOverloads
+    fun save(backup: Boolean = true) {
         try {
             val file = getConfigFile()
-            file.parentFile?.mkdirs()
 
-            // Creer un backup avant de sauvegarder (si le fichier existe deja)
-            if (file.exists()) {
-                Companion.createBackup()
+            if (backup && file.exists()) {
+                createBackup()
             }
 
-            file.writeText(gson.toJson(this))
-            logger.info("Configuration sauvegardee dans ${file.absolutePath}")
+            JsonFiles.write(file, gson.toJson(this))
+            logger.debug("Configuration sauvegardee dans ${file.absolutePath}")
         } catch (e: Exception) {
             logger.error("Erreur lors de la sauvegarde de la config: ${e.message}")
         }
     }
 
     /**
-     * Valide la configuration.
-     * Verifie que toutes les valeurs sont dans des plages acceptables.
-     * @return true si la configuration est valide, false sinon
+     * Remplace chaque valeur invalide par une valeur sure, sans toucher aux autres.
+     * @return La liste des corrections faites, vide si tout etait valide
      */
-    fun validate(): Boolean {
-        // Verifier que les delais sont positifs
-        if (delayShort < 0 || delayMedium < 0 || delayLong < 0 ||
-            delayAfterTeleport < 0 || delayAfterOpenMenu < 0 ||
-            delayBetweenBuckets < 0 || delayAfterCommand < 0) {
-            logger.warn("Validation echouee: delais negatifs detectes")
-            return false
+    fun repair(): List<String> {
+        val repairs = mutableListOf<String>()
+
+        fun repairInt(name: String, value: Int, range: IntRange, default: Int, apply: (Int) -> Unit) {
+            if (value !in range) {
+                repairs.add("$name $value -> $default")
+                apply(default)
+            }
         }
 
-        // Verifier que le growthBoost est dans une plage raisonnable (0-1000%)
-        if (growthBoost < 0 || growthBoost > 1000) {
-            logger.warn("Validation echouee: growthBoost hors limites ($growthBoost)")
-            return false
+        // Boost entre 0 et 1000 %
+        if (!growthBoost.isFinite() || growthBoost !in 0f..MAX_GROWTH_BOOST) {
+            repairs.add("growthBoost $growthBoost -> $DEFAULT_GROWTH_BOOST")
+            growthBoost = DEFAULT_GROWTH_BOOST
         }
 
-        // Verifier que la duree d'eau est valide
+        // Duree d'eau: la duree connue juste en dessous (remplir trop tot vaut mieux que trop tard)
         if (waterDurationMinutes !in WATER_DURATIONS) {
-            logger.warn("Validation echouee: waterDurationMinutes invalide ($waterDurationMinutes)")
-            return false
+            val nearest = WATER_DURATIONS.lastOrNull { it <= waterDurationMinutes } ?: WATER_DURATIONS.first()
+            repairs.add("waterDurationMinutes $waterDurationMinutes -> $nearest")
+            waterDurationMinutes = nearest
         }
 
-        // Verifier que les stations ne sont pas null
-        if (stations.size != 30) {
-            logger.warn("Validation echouee: nombre de stations incorrect (${stations.size})")
-            return false
+        // Toujours 30 stations (Gson peut laisser des valeurs nulles si le fichier a ete modifie a la main)
+        @Suppress("USELESS_CAST")
+        val currentStations = (stations as List<String?>?).orEmpty()
+        if (currentStations.size != STATION_COUNT || currentStations.any { it == null }) {
+            repairs.add("stations: ${currentStations.size} au lieu de $STATION_COUNT")
+            stations = MutableList(STATION_COUNT) { currentStations.getOrNull(it) ?: "" }
         }
 
-        // Verifier que la plante selectionnee existe
-        if (selectedPlant.isBlank() || Plants.get(selectedPlant) == null) {
-            logger.warn("Validation echouee: plante selectionnee invalide ($selectedPlant)")
-            return false
+        // Plante connue
+        if (!Plants.exists(selectedPlant)) {
+            repairs.add("selectedPlant '$selectedPlant' -> $DEFAULT_PLANT")
+            selectedPlant = DEFAULT_PLANT
         }
 
-        return true
+        // Delais et limites
+        val default = AgriConfig()
+        val delays = 0..60_000
+        val attempts = 1..100
+        repairInt("delayShort", delayShort, delays, default.delayShort) { delayShort = it }
+        repairInt("delayMedium", delayMedium, delays, default.delayMedium) { delayMedium = it }
+        repairInt("delayLong", delayLong, delays, default.delayLong) { delayLong = it }
+        repairInt("delayAfterTeleport", delayAfterTeleport, delays, default.delayAfterTeleport) { delayAfterTeleport = it }
+        repairInt("delayAfterOpenMenu", delayAfterOpenMenu, delays, default.delayAfterOpenMenu) { delayAfterOpenMenu = it }
+        repairInt("delayBetweenBuckets", delayBetweenBuckets, delays, default.delayBetweenBuckets) { delayBetweenBuckets = it }
+        repairInt("delayAfterCommand", delayAfterCommand, delays, default.delayAfterCommand) { delayAfterCommand = it }
+        repairInt("startupDelayMinutes", startupDelayMinutes, 0..Int.MAX_VALUE, 0) { startupDelayMinutes = it }
+        repairInt("targetBucketCount", targetBucketCount, 1..16, default.targetBucketCount) { targetBucketCount = it }
+        repairInt("maxMenuOpenAttempts", maxMenuOpenAttempts, attempts, default.maxMenuOpenAttempts) { maxMenuOpenAttempts = it }
+        repairInt("maxChestOpenAttempts", maxChestOpenAttempts, attempts, default.maxChestOpenAttempts) { maxChestOpenAttempts = it }
+        repairInt("maxHarvestingRetries", maxHarvestingRetries, attempts, default.maxHarvestingRetries) { maxHarvestingRetries = it }
+        repairInt("connectionRetryDelaySeconds", connectionRetryDelaySeconds, 1..3600, default.connectionRetryDelaySeconds) { connectionRetryDelaySeconds = it }
+        repairInt("teleportTimeoutSeconds", teleportTimeoutSeconds, 1..600, default.teleportTimeoutSeconds) { teleportTimeoutSeconds = it }
+        repairInt("bucketRefillTimeoutSeconds", bucketRefillTimeoutSeconds, 1..600, default.bucketRefillTimeoutSeconds) { bucketRefillTimeoutSeconds = it }
+
+        return repairs
     }
 
     /**
@@ -392,7 +439,7 @@ data class AgriConfig(
      * Definit une station par son index (0-29).
      */
     fun setStation(index: Int, name: String) {
-        if (index in 0..29) {
+        if (index in 0 until STATION_COUNT) {
             stations[index] = name.trim()
         }
     }
@@ -459,32 +506,26 @@ data class AgriConfig(
     /**
      * Verifie si on est dans la periode de redemarrage serveur (5h40-6h40).
      */
-    fun isServerRestartPeriod(): Boolean {
-        val now = java.time.LocalTime.now()
-        val timeInMinutes = now.hour * 60 + now.minute
-
-        // 5h40 = 340 min, 6h40 = 400 min
-        return timeInMinutes in 340..400
+    fun isServerRestartPeriod(now: java.time.LocalDateTime = java.time.LocalDateTime.now()): Boolean {
+        return now.hour * 60 + now.minute in RESTART_START_MINUTE until RESTART_END_MINUTE
     }
 
     /**
-     * Calcule le temps en millisecondes jusqu'a la fin de la periode de redemarrage (6h30).
-     * @return Temps en ms jusqu'a 6h30, ou 0 si on est deja apres 6h30
+     * Calcule le temps en millisecondes jusqu'a la fin de la periode de redemarrage (6h40).
+     * @return Temps en ms jusqu'a 6h40, ou 0 si on est deja apres 6h40
      */
-    fun getTimeUntilRestartEnd(): Long {
-        val now = java.time.LocalDateTime.now()
-        val today = now.toLocalDate()
-
-        // Fin de la periode de redemarrage = 6h30
-        val restartEnd = java.time.LocalDateTime.of(today, java.time.LocalTime.of(6, 30))
-
-        // Si on est avant 6h30 aujourd'hui
-        return if (now.isBefore(restartEnd)) {
-            java.time.Duration.between(now, restartEnd).toMillis()
-        } else {
-            0L
-        }
+    fun getTimeUntilRestartEnd(now: java.time.LocalDateTime = java.time.LocalDateTime.now()): Long {
+        val restartEnd = getRestartEnd(now.toLocalDate())
+        return maxOf(0L, java.time.Duration.between(now, restartEnd).toMillis())
     }
+
+    /** Debut du redemarrage du serveur pour un jour donne (5h40) */
+    private fun getRestartStart(date: java.time.LocalDate): java.time.LocalDateTime =
+        date.atStartOfDay().plusMinutes(RESTART_START_MINUTE.toLong())
+
+    /** Fin du redemarrage du serveur pour un jour donne (6h40) */
+    private fun getRestartEnd(date: java.time.LocalDate): java.time.LocalDateTime =
+        date.atStartOfDay().plusMinutes(RESTART_END_MINUTE.toLong())
 
     /**
      * Calcule le chevauchement entre une periode donnee et la fenetre de redemarrage serveur (5h40-6h40).
@@ -504,8 +545,8 @@ data class AgriConfig(
         val endDate = periodEnd.toLocalDate()
 
         while (!currentDate.isAfter(endDate)) {
-            val restartStart = java.time.LocalDateTime.of(currentDate, java.time.LocalTime.of(5, 40))
-            val restartEnd = java.time.LocalDateTime.of(currentDate, java.time.LocalTime.of(6, 40))
+            val restartStart = getRestartStart(currentDate)
+            val restartEnd = getRestartEnd(currentDate)
 
             val overlapStart = maxOf(periodStart, restartStart)
             val overlapEnd = minOf(periodEnd, restartEnd)
@@ -528,12 +569,15 @@ data class AgriConfig(
      * @param baseGrowthTimeSeconds Temps de croissance de base en secondes
      * @return Temps restant ajuste en secondes jusqu'a la fin de croissance
      */
-    fun calculateAdjustedRemainingGrowthTime(cycleStartTimeMs: Long, baseGrowthTimeSeconds: Int): Int {
+    fun calculateAdjustedRemainingGrowthTime(
+        cycleStartTimeMs: Long,
+        baseGrowthTimeSeconds: Int,
+        now: java.time.LocalDateTime = java.time.LocalDateTime.now()
+    ): Int {
         val zoneId = java.time.ZoneId.systemDefault()
         val cycleStart = java.time.LocalDateTime.ofInstant(
             java.time.Instant.ofEpochMilli(cycleStartTimeMs), zoneId
         )
-        val now = java.time.LocalDateTime.now()
 
         // Temps ecoule depuis le debut du cycle
         val elapsedSeconds = java.time.Duration.between(cycleStart, now).seconds.toInt()
@@ -551,11 +595,15 @@ data class AgriConfig(
             return maxOf(60, remainingGrowthTime) // Minimum 1 minute
         }
 
-        // Verifier s'il y a un redemarrage a venir pendant le temps restant
-        val expectedEnd = now.plusSeconds(remainingGrowthTime.toLong())
-        val futureRestartTime = calculateRestartOverlap(now, expectedEnd)
-
-        // Ajouter le temps de redemarrage futur
+        // Ajouter les redemarrages a venir. Le temps ajoute repousse la fin, qui peut alors
+        // couvrir une plus grande partie du redemarrage: recalculer jusqu'a ce que ce soit stable
+        var futureRestartTime = 0
+        while (true) {
+            val expectedEnd = now.plusSeconds((remainingGrowthTime + futureRestartTime).toLong())
+            val overlap = calculateRestartOverlap(now, expectedEnd)
+            if (overlap == futureRestartTime) break
+            futureRestartTime = overlap
+        }
         val adjustedRemainingTime = remainingGrowthTime + futureRestartTime
 
         if (pastRestartTime > 0 || futureRestartTime > 0) {
@@ -567,37 +615,24 @@ data class AgriConfig(
 
     /**
      * Ajuste la duree de pause pour eviter que la prochaine session tombe pendant le redemarrage serveur.
-     * Si la fin de pause tombe entre 5h40 et 6h40, on etend la pause jusqu'a 6h30.
+     * Si la fin de pause tombe entre 5h40 et 6h40, on etend la pause jusqu'a 6h40.
      *
      * @param pauseSeconds Duree de pause initiale en secondes
-     * @return Duree de pause ajustee en secondes
+     * @return Duree de pause ajustee en secondes (jamais plus courte que la duree initiale)
      */
-    fun adjustPauseForServerRestart(pauseSeconds: Int): Int {
-        val now = java.time.LocalDateTime.now()
+    fun adjustPauseForServerRestart(
+        pauseSeconds: Int,
+        now: java.time.LocalDateTime = java.time.LocalDateTime.now()
+    ): Int {
         val pauseEnd = now.plusSeconds(pauseSeconds.toLong())
+        if (!isServerRestartPeriod(pauseEnd)) return pauseSeconds
 
-        val pauseEndHour = pauseEnd.hour
-        val pauseEndMinute = pauseEnd.minute
-        val pauseEndTimeInMinutes = pauseEndHour * 60 + pauseEndMinute
+        // Une seconde de plus pour ne pas arriver juste avant 6h40 a cause de l'arrondi
+        val restartEnd = getRestartEnd(pauseEnd.toLocalDate())
+        val adjustedPauseSeconds = java.time.Duration.between(now, restartEnd).seconds.toInt() + 1
 
-        // Periode de redemarrage: 5h40 (340 min) a 6h40 (400 min)
-        // On veut eviter cette periode, donc on etend jusqu'a 6h30 (390 min)
-        if (pauseEndTimeInMinutes in 340..400) {
-            // La fin de pause tombe pendant le redemarrage
-            val today = pauseEnd.toLocalDate()
-            val restartEnd = java.time.LocalDateTime.of(today, java.time.LocalTime.of(6, 30))
-
-            val adjustedPauseMs = java.time.Duration.between(now, restartEnd).toMillis()
-            val adjustedPauseSeconds = (adjustedPauseMs / 1000).toInt()
-
-            val originalMinutes = pauseSeconds / 60
-            val adjustedMinutes = adjustedPauseSeconds / 60
-            logger.info("Pause ajustee pour eviter redemarrage: ${originalMinutes}min -> ${adjustedMinutes}min (fin a 6h30)")
-
-            return adjustedPauseSeconds
-        }
-
-        return pauseSeconds
+        logger.info("Pause ajustee pour eviter redemarrage: ${pauseSeconds / 60}min -> ${adjustedPauseSeconds / 60}min (fin a 6h40)")
+        return adjustedPauseSeconds
     }
 
     /**
@@ -766,27 +801,13 @@ data class AgriConfig(
             logger.info("Eau suffisante pour pause event: ${remainingWater}min restantes (besoin: ${minimumWaterNeeded}min)")
         } else {
             logger.warn("Eau INSUFFISANTE pour pause event: ${remainingWater}min restantes (besoin: ${minimumWaterNeeded}min)")
-            logger.warn("Le bot ne se reconnectera PAS apres la pause event car les plantes vont mourir")
+            logger.warn("Les plantes risquent de souffrir - remplissage complet prevu a la reconnexion")
         }
 
         return hasEnough
     }
 
-    /**
-     * Retourne le timestamp de fin de pause pour un event (2h a partir de maintenant).
-     *
-     * @return Timestamp en millisecondes de la fin de pause
-     */
-    fun getEventPauseEndTime(): Long {
-        return System.currentTimeMillis() + (EVENT_PAUSE_SECONDS * 1000L)
-    }
-
     // ==================== FONCTIONS UTILITAIRES POUR LES PARAMETRES DE RETRY ====================
-
-    /**
-     * Convertit le delai de reconnexion en ticks.
-     */
-    fun getConnectionRetryDelayTicks(): Int = connectionRetryDelaySeconds * 20
 
     /**
      * Convertit le timeout de teleportation en nombre de retries (100ms par retry).
