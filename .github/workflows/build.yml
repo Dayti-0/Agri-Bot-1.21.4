@@ -40,3 +40,31 @@ jobs:
           name: agribot-mod
           path: build/libs/*.jar
           if-no-files-found: error
+
+  jeu:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Sonde API
+        run: |
+          chmod +x gradlew
+          ./gradlew compileGametestKotlin || true
+          j=$(find ~/.gradle .gradle -name 'fabric-client-gametest-api-v1*.jar' | grep -v sources | head -3); echo "$j"
+          for f in $j; do unzip -l $f | grep 'gametest/v1' ; done
+          f=$(echo "$j" | head -1)
+          for c in $(unzip -l $f | grep -oE 'net/fabricmc/fabric/api/client/gametest/v1/.*\.class' | tr '/' '.' | sed 's/.class$//'); do javap -cp $f "$c"; done
+      - name: Tests dans le jeu
+        run: xvfb-run -a ./gradlew runClientGameTest
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: captures
+          path: |
+            build/run/clientGameTest/screenshots
+            build/run/clientGameTest/logs

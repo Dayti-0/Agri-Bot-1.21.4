@@ -31,6 +31,16 @@ loom {
 
 }
 
+fabricApi {
+	// Tests qui lancent le vrai client Minecraft (src/gametest) : ./gradlew runClientGameTest
+	configureTests {
+		createSourceSet = true
+		modId = "agribot-gametest"
+		eula = true
+		enableGameTests = false
+	}
+}
+
 dependencies {
 	// To change the versions see the gradle.properties file
 	minecraft "com.mojang:minecraft:${project.minecraft_version}"
