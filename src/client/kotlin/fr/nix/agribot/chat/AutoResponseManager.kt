@@ -1,11 +1,11 @@
 package fr.nix.agribot.chat
 
 import fr.nix.agribot.config.AutoResponseConfig
+import fr.nix.agribot.util.TextUtils
 import net.minecraft.client.MinecraftClient
 import org.slf4j.LoggerFactory
-import java.text.Normalizer
-import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.Executors
+import java.util.concurrent.PriorityBlockingQueue
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import kotlin.random.Random
@@ -13,6 +13,9 @@ import kotlin.random.Random
 /**
  * Gestionnaire de reponses automatiques aux messages du chat.
  * Detecte les messages adresses au joueur et genere des reponses naturelles.
+ *
+ * Les messages arrivent du thread du jeu, les taches periodiques et les reponses de l'API
+ * d'autres threads: les fonctions qui touchent aux conversations sont @Synchronized.
  */
 object AutoResponseManager {
     private val logger = LoggerFactory.getLogger("agribot")
@@ -20,37 +23,13 @@ object AutoResponseManager {
     private val client: MinecraftClient
         get() = MinecraftClient.getInstance()
 
-    // Pattern pour normaliser le texte (supprimer accents)
-    private val DIACRITICS_PATTERN = "\\p{InCombiningDiacriticalMarks}+".toRegex()
-
-    // Regex pour parser les messages de chat du serveur
-    // Capture le pseudo (commençant par une lettre) juste avant le separateur »
-    // Fonctionne avec tous les formats:
-    // - [niveau] 《Guilde》Pseudo★ » Message
-    // - [niveau] Pseudo » Message
-    // - [Admin] Pseudo » Message
-    // - ShopDeGott Pseudo » Message (format shop sans crochets)
-    // - Pseudo » Message (format simple)
-    private val CHAT_MESSAGE_REGEX = Regex("""([A-Za-z_][A-Za-z0-9_]*)[★☆⚡☠🌙✨🔥❄☢⭐]*\s*»\s*(.+)$""")
-
-    // Pseudos connus comme etant des messages systeme/serveur (pas des joueurs reels)
-    // Evite de repondre aux messages de bienvenue, login, etc.
-    private val SYSTEM_SENDERS = setOf(
-        "survivalworld", "sw", "server", "serveur", "system", "admin",
-        // Faux positifs courants des messages de bienvenue (regex match sur "venu »", "mail »", etc.)
-        "venu", "mail", "email"
-    )
-
-    // Regex pour parser les messages de chat en mode solo/local
-    // Format: < Pseudo> Message ou <Pseudo> Message
-    private val SOLO_CHAT_MESSAGE_REGEX = Regex("""^<\s*(\S+)\s*>\s*(.+)$""")
-
     // Timestamp de la connexion au serveur de jeu
+    @Volatile
     private var connectionTimestamp: Long = 0
 
     // File d'attente des reponses a envoyer (avec delai)
     private data class PendingResponse(val message: String, val sendTime: Long)
-    private val pendingResponses = ConcurrentLinkedQueue<PendingResponse>()
+    private val pendingResponses = PriorityBlockingQueue<PendingResponse>(16, compareBy { it.sendTime })
 
     // Scheduler pour envoyer les reponses avec delai
     private var scheduler: ScheduledExecutorService? = null
@@ -104,8 +83,8 @@ object AutoResponseManager {
     // ============================================
     // REGROUPEMENT DE MESSAGES
     // ============================================
-    // Messages en attente de regroupement: sender -> (messages, timestamp premier message)
-    data class PendingMessages(val messages: MutableList<String>, val firstMessageTime: Long)
+    // Messages en attente de regroupement: sender normalise -> (pseudo exact, messages, timestamp premier message)
+    private data class PendingMessages(val sender: String, val messages: MutableList<String>, val firstMessageTime: Long)
     private val pendingIncomingMessages = mutableMapOf<String, PendingMessages>()
     // Delai d'attente pour regrouper les messages (ms)
     private const val MESSAGE_GROUPING_DELAY_MS = 2000L  // 2 secondes
@@ -121,24 +100,38 @@ object AutoResponseManager {
 
         // Tache periodique pour envoyer les reponses en attente
         scheduler?.scheduleAtFixedRate({
-            processPendingResponses()
+            runSafely("envoi des reponses") { processPendingResponses() }
         }, 100, 100, TimeUnit.MILLISECONDS)
 
         // Tache periodique pour traiter les messages groupes
         scheduler?.scheduleAtFixedRate({
-            processGroupedMessages()
+            runSafely("regroupement des messages") { processGroupedMessages() }
         }, 500, 500, TimeUnit.MILLISECONDS)
 
         logger.info("AutoResponseManager initialise")
     }
 
     /**
+     * Execute une tache periodique en gardant les erreurs dans les logs.
+     * Sans cela, une seule exception arrete la tache jusqu'au redemarrage du jeu.
+     */
+    private fun runSafely(task: String, action: () -> Unit) {
+        try {
+            action()
+        } catch (e: Exception) {
+            logger.error("Erreur auto-reponse ($task): ${e.message}", e)
+        }
+    }
+
+    /**
      * Signale que le processus de connexion/reconnexion demarre.
      * Active le buffering des messages pour ne pas les perdre pendant la connexion.
      */
+    @Synchronized
     fun onConnectionStarting() {
+        // Oublier la connexion precedente: une reponse en retard ne doit pas partir sur le hub
+        reset()
         isBufferingPreConnection = true
-        preConnectionBuffer.clear()
         logger.info("Buffering pre-connexion active - les messages seront traites apres connexion")
     }
 
@@ -147,6 +140,7 @@ object AutoResponseManager {
      * Demarre la fenetre de detection de 2 minutes.
      * Traite les messages bufferises pendant la phase de connexion.
      */
+    @Synchronized
     fun onGameServerConnected() {
         connectionTimestamp = System.currentTimeMillis()
         processedMessages.clear()
@@ -164,6 +158,8 @@ object AutoResponseManager {
         }
         preConnectionBuffer.clear()
         isBufferingPreConnection = false
+
+        if (!AutoResponseConfig.get().enabled) return
 
         logger.info("Fenetre de detection auto-reponse activee pour ${AutoResponseConfig.get().detectionWindowSeconds}s")
         ChatManager.showLocalMessage("Auto-reponse active (${AutoResponseConfig.get().detectionWindowSeconds}s)", "a")
@@ -194,6 +190,7 @@ object AutoResponseManager {
      * Traite un message de chat pour determiner si une reponse est necessaire.
      * @param rawMessage Le message brut du chat (avec prefixes de log)
      */
+    @Synchronized
     fun processMessage(rawMessage: String) {
         val config = AutoResponseConfig.get()
 
@@ -201,13 +198,13 @@ object AutoResponseManager {
         if (!config.enabled && !config.testModeActive) return
 
         // Extraire le contenu du message de chat (format serveur ou solo)
-        val chatContent = extractChatContent(rawMessage)
+        val chatContent = ChatText.parse(rawMessage)
 
         // Mode test: traiter les messages "msg:xxx"
         if (config.testModeActive) {
             // Verifier si le contenu du message contient "msg:"
             if (chatContent != null && chatContent.content.startsWith("msg:", ignoreCase = true)) {
-                val testMessage = chatContent.content.substringAfter("msg:").trim()
+                val testMessage = chatContent.content.drop("msg:".length).trim()
                 logger.info("[MODE TEST] ====================================")
                 logger.info("[MODE TEST] Message de test recu de ${chatContent.sender}")
                 logger.info("[MODE TEST] Contenu a analyser: \"$testMessage\"")
@@ -278,9 +275,9 @@ object AutoResponseManager {
         logger.info("[MODE TEST] Message: \"$message\"")
 
         // Verifier d'abord les reponses speciales (damn)
-        val normalizedSender = normalizeText(sender)
+        val normalizedSender = TextUtils.normalize(sender)
         val isDamnFriend = config.damnFriends.any { friend ->
-            normalizedSender.contains(normalizeText(friend), ignoreCase = true)
+            normalizedSender.contains(TextUtils.normalize(friend), ignoreCase = true)
         }
         logger.info("[MODE TEST] Est ami damn: $isDamnFriend (amis: ${config.damnFriends})")
 
@@ -394,12 +391,12 @@ object AutoResponseManager {
      */
     private fun checkDamnResponse(sender: String, message: String): Boolean {
         val config = AutoResponseConfig.get()
-        val normalizedMessage = normalizeText(message)
-        val normalizedSender = normalizeText(sender)
+        val normalizedMessage = TextUtils.normalize(message)
+        val normalizedSender = TextUtils.normalize(sender)
 
         // Verifier si c'est un ami "damn"
         val isDamnFriend = config.damnFriends.any { friend ->
-            normalizedSender.contains(normalizeText(friend), ignoreCase = true)
+            normalizedSender.contains(TextUtils.normalize(friend), ignoreCase = true)
         }
 
         if (!isDamnFriend) return false
@@ -420,18 +417,6 @@ object AutoResponseManager {
             return true
         }
 
-        // Verifier les patterns de salutation apres "damn" (ca va, cv, etc.)
-        val greetingPatterns = listOf("ca va", "cv", "cv?", "ca va?", "ca va trql", "ca va ou quoi")
-        val isGreeting = greetingPatterns.any { pattern ->
-            normalizedMessage.contains(normalizeText(pattern))
-        }
-
-        if (isGreeting) {
-            // Pour les salutations d'un ami damn, utiliser l'API Mistral
-            // mais on retourne false pour laisser le traitement normal
-            return false
-        }
-
         return false
     }
 
@@ -442,7 +427,7 @@ object AutoResponseManager {
      */
     private fun checkReResponse(sender: String, message: String): Boolean {
         val config = AutoResponseConfig.get()
-        val normalizedMessage = normalizeText(message).trim()
+        val normalizedMessage = TextUtils.normalize(message).trim()
 
         // Verifier si le message est exactement "re" (avec ou sans ponctuation)
         val isRe = normalizedMessage == "re" ||
@@ -466,8 +451,8 @@ object AutoResponseManager {
      * Verifie si le pseudo du bot est mentionne dans le message.
      */
     private fun isPlayerMentioned(message: String, playerName: String): Boolean {
-        val normalizedMessage = normalizeText(message)
-        val normalizedPlayerName = normalizeText(playerName)
+        val normalizedMessage = TextUtils.normalize(message)
+        val normalizedPlayerName = TextUtils.normalize(playerName)
         return normalizedMessage.contains(normalizedPlayerName)
     }
 
@@ -636,78 +621,6 @@ object AutoResponseManager {
     }
 
     /**
-     * Data class pour un message de chat parse.
-     */
-    private data class ChatContent(val sender: String, val content: String)
-
-    /**
-     * Extrait le contenu d'un message de chat du serveur ou en mode solo.
-     * @param rawMessage Message brut (peut contenir prefixes de log)
-     * @return ChatContent ou null si pas un message de chat valide
-     */
-    private fun extractChatContent(rawMessage: String): ChatContent? {
-        // Nettoyer le message des prefixes de log
-        var message = rawMessage
-
-        // Supprimer le prefixe de log Minecraft si present
-        // Format: [HH:MM:SS] [Thread/LEVEL]: [System] [CHAT] message
-        if (message.contains("[CHAT]")) {
-            message = message.substringAfter("[CHAT]").trim()
-        }
-
-        // Supprimer les codes couleur Minecraft (§x)
-        message = message.replace(Regex("§[0-9a-fk-or]"), "")
-
-        // 1. Parser le format du serveur multijoueur
-        // Capture le pseudo (commençant par une lettre) juste avant »
-        val serverMatch = CHAT_MESSAGE_REGEX.find(message)
-        if (serverMatch != null) {
-            val sender = serverMatch.groupValues[1].trim()
-            val content = serverMatch.groupValues[2].trim()
-
-            // Filtrer les faux positifs: messages systeme/serveur et pseudos invalides
-            if (sender.lowercase() in SYSTEM_SENDERS) {
-                logger.debug("Message systeme ignore: sender='$sender' (raw: '$message')")
-                return null
-            }
-
-            // Un pseudo Minecraft valide fait entre 3 et 16 caracteres
-            if (sender.length < 3 || sender.length > 16) {
-                logger.debug("Pseudo invalide ignore (longueur ${sender.length}): '$sender' (raw: '$message')")
-                return null
-            }
-
-            logger.debug("Message parse: sender='$sender', content='$content' (raw: '$message')")
-            return ChatContent(sender, content)
-        }
-
-        // 2. Parser le format solo/local
-        // Format: < Pseudo> Message ou <Pseudo> Message
-        val soloMatch = SOLO_CHAT_MESSAGE_REGEX.find(message)
-        if (soloMatch != null) {
-            val sender = soloMatch.groupValues[1].trim()
-            val content = soloMatch.groupValues[2].trim()
-            logger.debug("Message solo parse: sender='$sender', content='$content'")
-            return ChatContent(sender, content)
-        }
-
-        // Log si le message contient » mais n'a pas ete parse (potentiel bug)
-        if (message.contains("»")) {
-            logger.debug("Message avec » non parse: '$message'")
-        }
-
-        return null
-    }
-
-    /**
-     * Normalise un texte (minuscules, sans accents).
-     */
-    private fun normalizeText(text: String): String {
-        val normalized = Normalizer.normalize(text, Normalizer.Form.NFD)
-        return DIACRITICS_PATTERN.replace(normalized, "").lowercase()
-    }
-
-    /**
      * Recupere le pseudo du joueur.
      */
     private fun getPlayerUsername(): String {
@@ -768,8 +681,9 @@ object AutoResponseManager {
      * Verifie si on a une conversation active avec un joueur.
      * Une conversation est active si on a echange avec ce joueur dans les 30 dernieres secondes.
      */
+    @Synchronized
     private fun hasActiveConversation(sender: String): Boolean {
-        val normalizedSender = normalizeText(sender)
+        val normalizedSender = TextUtils.normalize(sender)
         val lastInteraction = activeConversations[normalizedSender] ?: return false
         val elapsed = System.currentTimeMillis() - lastInteraction
         return elapsed < CONVERSATION_TIMEOUT_MS
@@ -778,8 +692,9 @@ object AutoResponseManager {
     /**
      * Marque une conversation comme active (apres avoir repondu).
      */
+    @Synchronized
     private fun markConversationActive(sender: String) {
-        val normalizedSender = normalizeText(sender)
+        val normalizedSender = TextUtils.normalize(sender)
         activeConversations[normalizedSender] = System.currentTimeMillis()
         logger.debug("Conversation active avec $sender")
 
@@ -790,6 +705,7 @@ object AutoResponseManager {
     /**
      * Nettoie les conversations expirees.
      */
+    @Synchronized
     private fun cleanupOldConversations() {
         val now = System.currentTimeMillis()
         activeConversations.entries.removeIf { (_, timestamp) ->
@@ -800,6 +716,7 @@ object AutoResponseManager {
     /**
      * Reset le gestionnaire (par exemple lors de la deconnexion).
      */
+    @Synchronized
     fun reset() {
         connectionTimestamp = 0
         pendingResponses.clear()
@@ -823,8 +740,9 @@ object AutoResponseManager {
      * @param content Le contenu du message
      * @param isBot True si c'est une reponse du bot
      */
+    @Synchronized
     private fun addToConversationHistory(sender: String, author: String, content: String, isBot: Boolean) {
-        val normalizedSender = normalizeText(sender)
+        val normalizedSender = TextUtils.normalize(sender)
         val history = conversationHistory.getOrPut(normalizedSender) { mutableListOf() }
 
         history.add(ConversationMessage(author, content, System.currentTimeMillis(), isBot))
@@ -840,8 +758,9 @@ object AutoResponseManager {
      * @param sender Le joueur avec qui on converse
      * @return Liste des messages recents (auteur: message)
      */
+    @Synchronized
     fun getConversationHistoryForApi(sender: String): List<String> {
-        val normalizedSender = normalizeText(sender)
+        val normalizedSender = TextUtils.normalize(sender)
         val history = conversationHistory[normalizedSender] ?: return emptyList()
 
         // Filtrer les messages trop vieux (plus de 2 minutes)
@@ -861,8 +780,9 @@ object AutoResponseManager {
     /**
      * Ajoute une reponse aux reponses recentes pour un joueur.
      */
+    @Synchronized
     private fun addRecentResponse(sender: String, response: String) {
-        val normalizedSender = normalizeText(sender)
+        val normalizedSender = TextUtils.normalize(sender)
         val responses = recentResponses.getOrPut(normalizedSender) { mutableListOf() }
 
         responses.add(response.lowercase())
@@ -876,8 +796,9 @@ object AutoResponseManager {
     /**
      * Recupere les dernieres reponses envoyees a un joueur.
      */
+    @Synchronized
     fun getRecentResponsesForApi(sender: String): List<String> {
-        val normalizedSender = normalizeText(sender)
+        val normalizedSender = TextUtils.normalize(sender)
         return recentResponses[normalizedSender]?.toList() ?: emptyList()
     }
 
@@ -889,12 +810,13 @@ object AutoResponseManager {
      * Ajoute un message a la file d'attente de regroupement.
      * Le message sera traite apres MESSAGE_GROUPING_DELAY_MS si aucun autre message n'arrive.
      */
+    @Synchronized
     private fun addToPendingMessages(sender: String, content: String) {
-        val normalizedSender = normalizeText(sender)
+        val normalizedSender = TextUtils.normalize(sender)
         val now = System.currentTimeMillis()
 
         val pending = pendingIncomingMessages.getOrPut(normalizedSender) {
-            PendingMessages(mutableListOf(), now)
+            PendingMessages(sender, mutableListOf(), now)
         }
 
         pending.messages.add(content)
@@ -905,6 +827,7 @@ object AutoResponseManager {
      * Traite les messages groupes dont le delai d'attente est expire.
      * Appele periodiquement par le scheduler.
      */
+    @Synchronized
     private fun processGroupedMessages() {
         val now = System.currentTimeMillis()
         val playerName = getPlayerUsername()
@@ -912,13 +835,13 @@ object AutoResponseManager {
         // Copier les cles pour eviter ConcurrentModificationException
         val sendersToProcess = pendingIncomingMessages.keys.toList()
 
-        for (sender in sendersToProcess) {
-            val pending = pendingIncomingMessages[sender] ?: continue
+        for (key in sendersToProcess) {
+            val pending = pendingIncomingMessages[key] ?: continue
 
             // Verifier si le delai est expire
             if (now - pending.firstMessageTime >= MESSAGE_GROUPING_DELAY_MS) {
                 // Retirer de la file d'attente
-                pendingIncomingMessages.remove(sender)
+                pendingIncomingMessages.remove(key)
 
                 if (pending.messages.isEmpty()) continue
 
@@ -927,15 +850,12 @@ object AutoResponseManager {
                     pending.messages[0]
                 } else {
                     // Joindre les messages avec " | " pour l'API
-                    logger.info("Regroupement de ${pending.messages.size} messages de $sender")
+                    logger.info("Regroupement de ${pending.messages.size} messages de ${pending.sender}")
                     pending.messages.joinToString(" | ")
                 }
 
-                // Retrouver le sender original (non normalise) - on utilise le premier caractere en majuscule
-                val originalSender = sender.replaceFirstChar { it.uppercase() }
-
                 // Traiter le message (ou le groupe de messages)
-                analyzeAndRespond(originalSender, combinedMessage, playerName)
+                analyzeAndRespond(pending.sender, combinedMessage, playerName)
             }
         }
     }

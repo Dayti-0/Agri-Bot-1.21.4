@@ -1,7 +1,8 @@
 package fr.nix.agribot.chat
 
+import fr.nix.agribot.util.TextUtils
+import net.minecraft.client.MinecraftClient
 import org.slf4j.LoggerFactory
-import java.text.Normalizer
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -10,9 +11,6 @@ import java.util.concurrent.CopyOnWriteArrayList
  */
 object ChatListener {
     private val logger = LoggerFactory.getLogger("agribot")
-
-    // Pattern pre-compile pour supprimer les accents (Normalizer + regex)
-    private val DIACRITICS_PATTERN = "\\p{InCombiningDiacriticalMarks}+".toRegex()
 
     // Messages a detecter
     const val STATION_FULL_MESSAGE = "Votre Station de Croissance est déjà pleine d'eau"
@@ -63,30 +61,10 @@ object ChatListener {
         try {
             lastMessage = message
 
-            // Detection station pleine
-            if (message.contains(STATION_FULL_MESSAGE)) {
-                stationFullDetected = true
-                logger.info("Detection: Station pleine!")
-            }
-
-            // Detection teleportation
-            if (message.contains(TELEPORT_MESSAGE)) {
-                teleportDetected = true
-                logger.debug("Detection: Teleportation effectuee")
-            }
-
-            // Detection teleportation forcee (event actif)
-            // Normaliser le message en minuscules et sans accents pour comparaison
-            val normalizedMessage = normalizeForComparison(message)
-
-            // Verifier d'abord si c'est une teleportation vers un home (initiee par le bot)
-            val isHomeTeleport = normalizedMessage.contains(HOME_TELEPORT_PATTERN)
-
-            if (!isHomeTeleport && FORCED_TELEPORT_KEYWORDS.any { keyword -> normalizedMessage.contains(keyword) }) {
-                forcedTeleportDetected = true
-                logger.warn("Detection: Teleportation forcee (event actif)! Message: $message")
-            } else if (isHomeTeleport) {
-                logger.debug("Teleportation home ignoree: $message")
+            // Seuls les messages du serveur pilotent le bot: un joueur qui ecrit "teleportation"
+            // dans le chat ne doit pas declencher une pause event de 2 heures
+            if (!isWrittenByPlayer(message)) {
+                detectServerMessage(message)
             }
 
             // Traiter le message pour l'auto-reponse
@@ -116,14 +94,47 @@ object ChatListener {
     }
 
     /**
-     * Normalise un texte pour la comparaison (minuscules, sans accents).
-     * Optimise: utilise java.text.Normalizer au lieu de 13 replace() en chaine.
+     * Cherche dans un message du serveur les informations utiles au bot
+     * (station pleine, teleportation, event).
      */
-    private fun normalizeForComparison(text: String): String {
-        // NFD decompose les caracteres accentues en base + diacritique
-        // Ensuite on supprime les diacritiques avec le pattern pre-compile
-        val normalized = Normalizer.normalize(text, Normalizer.Form.NFD)
-        return DIACRITICS_PATTERN.replace(normalized, "").lowercase()
+    private fun detectServerMessage(message: String) {
+        // Detection station pleine
+        if (message.contains(STATION_FULL_MESSAGE)) {
+            stationFullDetected = true
+            logger.info("Detection: Station pleine!")
+        }
+
+        // Detection teleportation
+        if (message.contains(TELEPORT_MESSAGE)) {
+            teleportDetected = true
+            logger.debug("Detection: Teleportation effectuee")
+        }
+
+        // Detection teleportation forcee (event actif)
+        // Normaliser le message en minuscules et sans accents pour comparaison
+        val normalizedMessage = TextUtils.normalize(message)
+
+        // Verifier d'abord si c'est une teleportation vers un home (initiee par le bot)
+        val isHomeTeleport = normalizedMessage.contains(HOME_TELEPORT_PATTERN)
+
+        if (!isHomeTeleport && FORCED_TELEPORT_KEYWORDS.any { keyword -> normalizedMessage.contains(keyword) }) {
+            forcedTeleportDetected = true
+            logger.warn("Detection: Teleportation forcee (event actif)! Message: $message")
+        } else if (isHomeTeleport) {
+            logger.debug("Teleportation home ignoree: $message")
+        }
+    }
+
+    /**
+     * Verifie si un message a ete ecrit par un joueur connecte (ou par le mod lui-meme).
+     * L'auteur doit etre dans la liste des joueurs: dans le doute, le message est traite
+     * comme un message du serveur.
+     */
+    private fun isWrittenByPlayer(message: String): Boolean {
+        if (ChatText.isLocalMessage(message)) return true
+
+        val sender = ChatText.parse(message)?.sender ?: return false
+        return MinecraftClient.getInstance().networkHandler?.getPlayerListEntry(sender) != null
     }
 
     /**

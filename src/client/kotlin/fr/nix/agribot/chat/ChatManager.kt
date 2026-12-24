@@ -54,7 +54,8 @@ object ChatManager {
             return
         }
 
-        logger.info("Envoi commande: /$command")
+        // Ne jamais ecrire le mot de passe de /login dans latest.log
+        logger.info("Envoi commande: /${ChatText.maskCommand(command)}")
         networkHandler.sendChatCommand(command)
     }
 
@@ -101,7 +102,7 @@ object ChatManager {
     fun showActionBar(message: String, color: String = "6") {
         client.execute {
             client.player?.sendMessage(
-                net.minecraft.text.Text.literal("§${color}[AgriBot]§r $message"),
+                net.minecraft.text.Text.literal("§${color}${ChatText.LOCAL_PREFIX}§r $message"),
                 true
             )
         }
@@ -116,7 +117,7 @@ object ChatManager {
     fun showLocalMessage(message: String, color: String = "6") {
         client.execute {
             client.player?.sendMessage(
-                net.minecraft.text.Text.literal("§${color}[AgriBot]§r $message"),
+                net.minecraft.text.Text.literal("§${color}${ChatText.LOCAL_PREFIX}§r $message"),
                 false
             )
         }
