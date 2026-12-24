@@ -2,6 +2,7 @@ package fr.nix.agribot.gametest
 
 import fr.nix.agribot.AgriBotClient
 import fr.nix.agribot.config.AgriConfig
+import fr.nix.agribot.config.AutoResponseConfig
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext
 import net.minecraft.client.gui.screen.Screen
 import net.minecraft.client.gui.screen.TitleScreen
@@ -42,6 +43,8 @@ fun prepareConfig() {
         setStation(0, "station1")
         save()
     }
+    // Sans cle API, l'auto-reponse empeche le bot de demarrer
+    AutoResponseConfig.get().enabled = false
 }
 
 /** Execute un test puis revient toujours au menu principal (exige par Fabric) */

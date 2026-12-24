@@ -28,18 +28,13 @@ class JeuGameTest : FabricClientGameTest {
     /** Mots de passe recus par le serveur local */
     private val receivedPasswords: MutableList<String> = Collections.synchronizedList(mutableListOf())
 
+    /** Homes demandes au serveur local */
+    private val receivedHomes: MutableList<String> = Collections.synchronizedList(mutableListOf())
+
     override fun runTest(context: ClientGameTestContext) = context.thenTitleScreen {
         context.runOnClient<RuntimeException> { prepareConfig() }
-        CommandRegistrationCallback.EVENT.register { dispatcher, _, _ ->
-            dispatcher.register(
-                CommandManager.literal("login").then(
-                    CommandManager.argument("motdepasse", StringArgumentType.word()).executes {
-                        receivedPasswords.add(StringArgumentType.getString(it, "motdepasse"))
-                        1
-                    }
-                )
-            )
-        }
+        recordCommand("login", receivedPasswords)
+        recordCommand("home", receivedHomes)
 
         context.worldBuilder().create().use { world ->
             world.clientWorld.waitForChunksDownload()
@@ -52,6 +47,20 @@ class JeuGameTest : FabricClientGameTest {
                 connection.clientWorld.waitForChunksDownload()
                 passwordOnlyOnConfiguredServer(context)
             }
+        }
+    }
+
+    /** Ajoute au serveur local une commande a un argument, et note ce qu'elle recoit */
+    private fun recordCommand(name: String, received: MutableList<String>) {
+        CommandRegistrationCallback.EVENT.register { dispatcher, _, _ ->
+            dispatcher.register(
+                CommandManager.literal(name).then(
+                    CommandManager.argument("texte", StringArgumentType.word()).executes {
+                        received.add(StringArgumentType.getString(it, "texte"))
+                        1
+                    }
+                )
+            )
         }
     }
 
@@ -83,6 +92,15 @@ class JeuGameTest : FabricClientGameTest {
         setServerAddress(address)
         startBotAfterConnection(context)
         checkEquals(listOf("mot-de-passe-de-test"), receivedPasswords.toList(), "mots de passe recus par le bon serveur")
+
+        // La session commence: premiere station, ou coffre de seaux selon l'heure
+        // (de 5h40 a 6h40, le bot se deconnecte pour laisser le serveur redemarrer)
+        if (AgriBotClient.config.isServerRestartPeriod()) {
+            context.runOnClient<RuntimeException> { AgriBotClient.stopEverything() }
+            return
+        }
+        context.waitTicks(120)
+        check(receivedHomes.firstOrNull() in listOf("station1", "coffre"), "premier home demande: $receivedHomes")
 
         // Arret depuis le menu pause
         context.setScreen { GameMenuScreen(true) }
