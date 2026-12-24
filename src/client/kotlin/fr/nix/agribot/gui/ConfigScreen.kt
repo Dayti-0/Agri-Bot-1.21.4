@@ -105,7 +105,7 @@ class ConfigScreen(private val parent: Screen? = null) : Screen(Text.literal("Ag
         addDrawableChild(grainesField)
 
         // === Section Mouvement ===
-        val mouvementY = coffreY + 28
+        val mouvementY = coffreY + 31
 
         // Home mouvement pour le mouvement initial apres connexion
         mouvementField = fields.create(textRenderer, "Mouvement", centerX - 150, mouvementY, 170, config.homeMouvement, MAX_HOME_LENGTH)
@@ -120,7 +120,7 @@ class ConfigScreen(private val parent: Screen? = null) : Screen(Text.literal("Ag
         addDrawableChild(waterDurationButton)
 
         // === Section Mot de passe ===
-        val passwordY = mouvementY + 28
+        val passwordY = mouvementY + 31
 
         // Mot de passe pour /login
         passwordField = fields.create(textRenderer, "Password", centerX - 150, passwordY, 200, config.loginPassword, 50)
@@ -128,7 +128,7 @@ class ConfigScreen(private val parent: Screen? = null) : Screen(Text.literal("Ag
         addDrawableChild(fields.hide(passwordField))
 
         // === Section Stations (scrollable) ===
-        stationsStartY = passwordY + 35
+        stationsStartY = passwordY + 34
         stationFields.clear()
 
         // Calculer le nombre de stations visibles en fonction de l'espace disponible
@@ -298,13 +298,13 @@ class ConfigScreen(private val parent: Screen? = null) : Screen(Text.literal("Ag
         context.drawTextWithShadow(textRenderer, "Home Graines", centerX + 55, 70, 0xAAAAAA)
 
         // Label section Mouvement
-        context.drawTextWithShadow(textRenderer, "Home mouvement (fix msg):", centerX - 150, 98, 0xAAAAAA)
+        context.drawTextWithShadow(textRenderer, "Home mouvement (fix msg):", centerX - 150, 101, 0xAAAAAA)
 
         // Label section Mot de passe
-        context.drawTextWithShadow(textRenderer, "Mot de passe /login:", centerX - 150, 126, 0xAAAAAA)
+        context.drawTextWithShadow(textRenderer, "Mot de passe /login:", centerX - 150, 132, 0xAAAAAA)
 
         // Label section Duree eau
-        context.drawTextWithShadow(textRenderer, "Duree eau stations:", centerX + 55, 98, 0xAAAAAA)
+        context.drawTextWithShadow(textRenderer, "Duree eau stations:", centerX + 55, 101, 0xAAAAAA)
 
         // Titre section Stations
         val stationsTitleY = stationsStartY - 11

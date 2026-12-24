@@ -106,7 +106,7 @@ object AgriBotClient : ClientModInitializer {
                 }.dimensions(62, 26, 50, 20).build()
                 Screens.getButtons(screen).add(configButton)
 
-                addStopButton(screen, "Stop", 8, 48, 104)
+                addStopButton(screen, "Stop", 8, 48, 50)
             } else if (screen is GameMenuScreen) {
                 addStopButton(screen, "Stop AgriBot", 8, 8, 104)
             }
