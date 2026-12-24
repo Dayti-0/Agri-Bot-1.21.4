@@ -15,13 +15,14 @@ data class BucketDepositPlan(val wholeStacks: List<Int>, val partialStack: Bucke
     companion object {
         /**
          * Choisit les piles a deposer pour garder exactement toKeep seaux.
-         * La premiere pile est entamee en dernier: les seaux gardes restent a leur place habituelle.
+         * Les slots de la hotbar viennent apres ceux de l'inventaire: ils sont deposes en dernier,
+         * et les seaux gardes restent dans la hotbar, la ou le bot les cherche.
          */
         fun create(stacks: List<BucketStack>, toKeep: Int): BucketDepositPlan {
             var remaining = stacks.sumOf { it.count } - toKeep
             val wholeStacks = mutableListOf<Int>()
 
-            for (stack in stacks.asReversed()) {
+            for (stack in stacks.sortedBy { it.slotIndex }) {
                 if (remaining <= 0) break
                 if (stack.count > remaining) {
                     return BucketDepositPlan(wholeStacks, BucketStack(stack.slotIndex, remaining))

@@ -45,6 +45,18 @@ class AgriConfigTest {
     }
 
     @Test
+    fun `le boost accepte les decimales et refuse le reste`() {
+        assertEquals(29f, AgriConfig.parseBoost("29"))
+        assertEquals(29.5f, AgriConfig.parseBoost(" 29,5 "))
+        assertEquals(1000f, AgriConfig.parseBoost("99999"))
+        assertEquals(0f, AgriConfig.parseBoost("-3"))
+        assertEquals(null, AgriConfig.parseBoost("NaN"))
+        assertEquals(null, AgriConfig.parseBoost("abc"))
+        assertEquals("29", AgriConfig.formatBoost(29f))
+        assertEquals("29.5", AgriConfig.formatBoost(29.5f))
+    }
+
+    @Test
     fun `le redemarrage du serveur va de 5h40 a 6h40`() {
         val config = AgriConfig()
         assertFalse(config.isServerRestartPeriod(at(5, 39)))
