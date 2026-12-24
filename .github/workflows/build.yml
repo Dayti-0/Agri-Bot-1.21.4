@@ -51,16 +51,18 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
       - uses: gradle/actions/setup-gradle@v4
-      - name: Sonde API
+      - name: Tests dans le jeu
         run: |
           chmod +x gradlew
-          ./gradlew compileGametestKotlin || true
-          j=$(find ~/.gradle .gradle -name 'fabric-client-gametest-api-v1*.jar' | grep -v sources | head -3); echo "$j"
-          for f in $j; do unzip -l $f | grep 'gametest/v1' ; done
-          f=$(echo "$j" | head -1)
-          for c in $(unzip -l $f | grep -oE 'net/fabricmc/fabric/api/client/gametest/v1/.*\.class' | tr '/' '.' | sed 's/.class$//'); do javap -cp $f "$c"; done
-      - name: Tests dans le jeu
-        run: xvfb-run -a ./gradlew runClientGameTest
+          xvfb-run -a -s "-screen 0 1920x1080x24" ./gradlew runClientGameTest
+      - name: Captures dans le journal
+        if: always()
+        run: |
+          sudo apt-get install -y -qq imagemagick >/dev/null 2>&1 || true
+          for f in $(find build/run/clientGameTest/screenshots -name '*.png' | sort); do
+            convert "$f" -resize '960x960>' -quality 80 /tmp/c.jpg
+            echo "CAPTURE $(basename $f .png)"; base64 -w 4000 /tmp/c.jpg | sed 's/^/B64 /'; echo "FINCAPTURE"
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
