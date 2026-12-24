@@ -58,6 +58,7 @@ public abstract class MultiplayerScreenMixin extends Screen {
         int resetX = timerX - resetButtonWidth - 5;
 
         this.addDrawableChild(ButtonWidget.builder(Text.literal("0"), button -> {
+            PreConnectionTimer.INSTANCE.cancelTimer();
             config.setStartupDelayMinutes(0);
             config.save();
             timerButton.setMessage(Text.literal(AgriConfig.Companion.formatStartupDelay(0)));
@@ -68,8 +69,8 @@ public abstract class MultiplayerScreenMixin extends Screen {
         AgriConfig config = AgriBotClient.INSTANCE.getConfig();
 
         // Verifier que le mot de passe est configure
-        if (config.getLoginPassword().isEmpty()) {
-            // Afficher un message d'erreur (le bouton ne fait rien sans mot de passe)
+        if (config.getLoginPassword().isBlank()) {
+            // Le message "Mot de passe manquant" est deja affiche en haut a gauche
             return;
         }
 
