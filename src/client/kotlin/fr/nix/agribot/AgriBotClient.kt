@@ -15,6 +15,8 @@ import net.fabricmc.api.ClientModInitializer
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents
 import net.fabricmc.fabric.api.client.screen.v1.Screens
 import net.minecraft.client.MinecraftClient
+import net.minecraft.client.gui.screen.GameMenuScreen
+import net.minecraft.client.gui.screen.Screen
 import net.minecraft.client.gui.screen.multiplayer.MultiplayerScreen
 import net.minecraft.client.gui.widget.ButtonWidget
 import net.minecraft.text.Text
@@ -103,7 +105,45 @@ object AgriBotClient : ClientModInitializer {
                     client.setScreen(ConfigScreen(screen))
                 }.dimensions(62, 26, 50, 20).build()
                 Screens.getButtons(screen).add(configButton)
+
+                addStopButton(screen, "Stop", 8, 48, 104)
+            } else if (screen is GameMenuScreen) {
+                addStopButton(screen, "Stop AgriBot", 8, 8, 104)
             }
+        }
+    }
+
+    /**
+     * Ajoute un bouton pour arreter le bot. Il n'apparait que s'il y a quelque chose a arreter.
+     */
+    private fun addStopButton(screen: Screen, label: String, x: Int, y: Int, width: Int) {
+        val stopButton = ButtonWidget.builder(Text.literal(label)) { button ->
+            stopEverything()
+            button.visible = false
+        }.dimensions(x, y, width, 20).build()
+        stopButton.visible = isRunning()
+        Screens.getButtons(screen).add(stopButton)
+        ScreenEvents.afterTick(screen).register { stopButton.visible = isRunning() }
+    }
+
+    /**
+     * Verifie si le bot travaille ou va demarrer tout seul.
+     */
+    fun isRunning(): Boolean {
+        return BotCore.stateData.state != BotState.IDLE ||
+               PreConnectionTimer.isActive ||
+               AutoStartManager.isAutoStartEnabled()
+    }
+
+    /**
+     * Arrete le bot, le minuteur de connexion et le demarrage automatique.
+     * Le joueur reste connecte au serveur s'il y est deja.
+     */
+    fun stopEverything() {
+        PreConnectionTimer.cancelTimer()
+        AutoStartManager.setAutoStartEnabled(false)
+        if (BotCore.stateData.state != BotState.IDLE) {
+            BotCore.stop()
         }
     }
 
@@ -143,8 +183,12 @@ object AgriBotClient : ClientModInitializer {
         }
 
         // Dessiner le texte cache si disponible
-        val text = cachedTimerText
-        if (text != null) {
+        val fullText = cachedTimerText
+        if (fullText != null) {
+            // Ne pas passer sous les boutons du minuteur, en haut a droite
+            val maxWidth = context.scaledWindowWidth - 210
+            val text = if (client.textRenderer.getWidth(fullText) <= maxWidth) fullText
+                       else client.textRenderer.trimToWidth(fullText, maxWidth - 10) + "..."
             val textWidth = client.textRenderer.getWidth(text)
             context.fill(8, 8, 16 + textWidth, 22, 0x80000000.toInt())
             context.drawText(client.textRenderer, text, 12, 12, cachedTimerColor, true)
@@ -206,7 +250,10 @@ object AgriBotClient : ClientModInitializer {
         if (!config.botEnabled) {
             val errors = config.getStartupErrors()
 
-            if (errors.isNotEmpty()) {
+            if (BotCore.lastStopReason.isNotEmpty()) {
+                cachedTimerText = "Arret: ${BotCore.lastStopReason}"
+                cachedTimerColor = 0xFF5555
+            } else if (errors.isNotEmpty()) {
                 cachedTimerText = "AgriBot: ${errors.first()}"
                 cachedTimerColor = 0xFF5555
             } else {
@@ -236,6 +283,12 @@ object AgriBotClient : ClientModInitializer {
                         cachedTimerText = "Reconnexion en cours..."
                         cachedTimerColor = 0xFFFF55
                     }
+                }
+                BotState.CONNECTING -> {
+                    val delayMs = BotCore.reconnectDelaySeconds * 1000L
+                    val countdown = formatCountdown(delayMs, currentTime + delayMs)
+                    cachedTimerText = if (countdown != null) "Reconnexion dans: $countdown" else "Connexion en cours..."
+                    cachedTimerColor = 0xFFFF55
                 }
                 BotState.IDLE -> {
                     cachedTimerText = "AgriBot: Pret"
