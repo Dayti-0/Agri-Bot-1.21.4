@@ -177,16 +177,8 @@ Exemple: CONFUSION - demande de clarification"""
                     logger.info("[API] Reponse brute: \"$response\"")
                 }
 
-                // Nettoyer la reponse
-                var cleanResponse = response.trim()
-                    .removePrefix("\"").removeSuffix("\"")
-                    .removePrefix("'").removeSuffix("'")
-                    .replace(Regex("^(Reponse|Message)\\s*:\\s*", RegexOption.IGNORE_CASE), "")
-
-                // Limiter a 50 caracteres max
-                if (cleanResponse.length > 50) {
-                    cleanResponse = cleanResponse.substring(0, 50)
-                }
+                // Nettoyer la reponse (le serveur expulse un joueur qui envoie un caractere interdit)
+                val cleanResponse = ChatText.cleanResponse(response)
 
                 if (config.testModeActive) {
                     logger.info("[API] Reponse finale: \"$cleanResponse\"")
