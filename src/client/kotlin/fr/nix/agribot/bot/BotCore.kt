@@ -2,7 +2,9 @@ package fr.nix.agribot.bot
 
 import fr.nix.agribot.AgriBotClient
 import fr.nix.agribot.action.ActionManager
+import fr.nix.agribot.bucket.BucketDepositPlan
 import fr.nix.agribot.bucket.BucketManager
+import fr.nix.agribot.bucket.BucketMode
 import fr.nix.agribot.chat.ChatListener
 import fr.nix.agribot.chat.ChatManager
 import fr.nix.agribot.config.AgriConfig
@@ -36,7 +38,8 @@ object BotCore {
 
     // Sous-etats pour la gestion des seaux dans le coffre
     private var bucketManagementStep = 0
-    private var bucketsToKeepTarget = -1  // Nombre de seaux a garder (-1 = pas de limite)
+    private var managedBucketMode = BucketMode.NORMAL  // Mode choisi au debut de la gestion (l'heure peut changer pendant)
+    private var wholeStacksToDeposit = listOf<Int>()  // Piles de seaux a deposer en entier (shift+clic)
     private var bucketsToDepositRemaining = 0  // Nombre de seaux restant a deposer (clics droits)
     private var emptyChestSlot = -1  // Slot vide du coffre pour deposer
     private var originalBucketSlot = -1  // Slot original des seaux (pour les remettre au meme endroit)
@@ -47,10 +50,16 @@ object BotCore {
 
     // Sous-etats pour la plantation
     private var plantingStep = 0
+    private var sneakCheckCount = 0
 
     // Sous-etats pour le remplissage des seaux
     private var refillingStep = 0
     private var refillingCheckCount = 0
+    private var failedRefillCount = 0  // Nombre de /eau sans effet de suite
+
+    // Sous-etats pour le vidage des seaux en fin de session
+    private var emptyingAttempts = 0
+    private var emptyingLastCount = -1
 
     // Sous-etats pour l'attente de teleportation (non-bloquant)
     private var teleportWaitRetries = 0
@@ -69,6 +78,7 @@ object BotCore {
     private var waterPouringStep = 0
     private var waterPouringCheckCount = 0
     private var waterBucketsBefore = 0
+    private var menuClosedDuringWaterCount = 0
 
     // Gestion des retries de connexion avec delai anti-spam
     private var connectionRetryCount = 0
@@ -91,6 +101,18 @@ object BotCore {
     private var seedStacksMovedToInventory = 0
     private var seedFetchingChestOpenAttempts = 0
 
+    // Gestion des erreurs qui se repetent
+    private val stationFailures = StationFailureTracker()
+    private var consecutiveErrors = 0
+
+    /** Raison du dernier arret sur erreur (affichee sur l'ecran des serveurs), vide sinon */
+    var lastStopReason = ""
+        private set
+
+    /** Secondes avant la prochaine tentative de connexion, 0 si aucune n'est prevue */
+    val reconnectDelaySeconds: Int
+        get() = if (stateData.state == BotState.CONNECTING) connectionRetryDelayTicks / BotConstants.TICKS_PER_SECOND else 0
+
     /**
      * Initialise le bot et enregistre le tick handler.
      */
@@ -103,6 +125,9 @@ object BotCore {
 
             // Ne rien faire si le bot est desactive (optimisation)
             if (!config.botEnabled) return@register
+
+            // Reset du flag de deconnexion geree par handleDisconnectedScreen()
+            disconnectionHandledThisTick = false
 
             // Verifier si on est sur l'ecran de deconnexion et le fermer automatiquement
             handleDisconnectedScreen()
@@ -138,7 +163,9 @@ object BotCore {
                 }
 
                 // Si on n'est pas deja en mode reconnexion, declencher une reconnexion
+                // (pendant le minuteur de demarrage, la reconnexion se fera a la fin du minuteur)
                 if (currentState != BotState.PAUSED &&
+                    currentState != BotState.WAITING_STARTUP &&
                     currentState != BotState.DISCONNECTING &&
                     currentState != BotState.IDLE) {
                     // Marquer la deconnexion comme geree pour eviter double-handling
@@ -159,7 +186,7 @@ object BotCore {
                             logger.warn("Deconnexion detectee pendant la connexion (ServerConnector etat: ${ServerConnector.state}) - reset et retry")
                             ActionManager.releaseAllKeys()  // Relacher les touches (peut etre en mouvement)
                             ServerConnector.reset()
-                            connectionRetryDelayTicks = calculateRetryDelay()
+                            connectionRetryDelayTicks = RetryPolicy.connectionDelayTicks(connectionRetryCount)
                             // Rester en CONNECTING - le retry timer va se declencher
                         }
                     } else {
@@ -182,6 +209,8 @@ object BotCore {
             logger.warn("Session deja en cours")
             return
         }
+        waitTicks = 0
+        lastStopReason = ""
 
         // Verifier que la configuration est complete avant de demarrer
         val startupErrors = config.getStartupErrors()
@@ -196,6 +225,7 @@ object BotCore {
         // Verifier la connexion au serveur Minecraft
         if (!ChatManager.isConnected()) {
             ChatManager.showActionBar("Pas connecte au serveur!", "c")
+            config.botEnabled = false
             return
         }
 
@@ -209,7 +239,6 @@ object BotCore {
             // Remettre le delai a 0 pour les prochaines sessions
             config.startupDelayMinutes = 0
             config.save()
-            waitMs(delaySeconds * 1000)
             return
         }
 
@@ -226,6 +255,7 @@ object BotCore {
             } else {
                 // Erreur lors du demarrage de la connexion
                 logger.warn("Erreur demarrage connexion: ${ServerConnector.errorMessage}")
+                config.botEnabled = false
                 return
             }
         }
@@ -257,6 +287,11 @@ object BotCore {
         }
         stateData.cachedStations = stations  // Cache pour eviter recalcul a chaque tick
 
+        // Oublier les messages recus avant la session (hub, teleportation faite a la main):
+        // ils ne doivent pas etre pris pour un event
+        ChatListener.resetAllDetections()
+        stationFailures.reset()
+
         // Verifier periode de redemarrage serveur
         if (config.isServerRestartPeriod()) {
             // Calculer le temps d'attente et se deconnecter proprement
@@ -267,9 +302,7 @@ object BotCore {
 
             // Deconnecter et attendre la fin du redemarrage
             ServerConnector.disconnectAndPrepareReconnect()
-            stateData.pauseEndTime = System.currentTimeMillis() + (waitTimeSeconds * 1000L)
-            stateData.state = BotState.PAUSED
-            waitMs(waitTimeSeconds * 1000)
+            pauseFor(waitTimeSeconds)
             return
         }
 
@@ -331,109 +364,7 @@ object BotCore {
             logger.info("Reprise apres event: nouveau cycle de croissance demarre")
         }
 
-        // Verifier si des seaux manquent et si le home backup est configure
-        // IMPORTANT: Utiliser le comptage de l'inventaire COMPLET (hotbar + inventaire principal)
-        // et non pas seulement la hotbar, car les seaux d'eau ne stackent pas et debordent
-        // dans l'inventaire principal quand il y en a plus de 9
-        val fullInventoryBucketCount = InventoryManager.countAllBucketsInFullInventory()
-        // Utiliser la cible adaptee a l'heure (1 le matin, 16 l'apres-midi/soir)
-        val targetBuckets = BucketManager.getBucketsToKeep()
-        val missingBuckets = targetBuckets - fullInventoryBucketCount
-        // Seaux en EXCES = plus de 16 (maximum absolu) - c'est un BUG, pas une transition normale
-        val excessBuckets = fullInventoryBucketCount - 16
-
-        // IMPORTANT: Verifier d'abord si une transition matin->jour est en attente
-        // Si oui, les seaux manquants sont dans le coffre HOME (deposes le matin), pas dans le BACKUP
-        val needsTransition = BucketManager.needsModeTransition()
-        val currentMode = BucketManager.getCurrentMode()
-        val isRetrieveTransition = needsTransition &&
-            (currentMode == fr.nix.agribot.bucket.BucketMode.RETRIEVE ||
-             currentMode == fr.nix.agribot.bucket.BucketMode.NORMAL)
-
-        if (missingBuckets > 0 && config.homeBackup.isNotBlank() && !isRetrieveTransition) {
-            // Seaux manquants ET ce n'est PAS une transition matin->jour
-            // -> recuperer depuis le coffre BACKUP (cas crash/perte de seaux)
-            logger.warn("========================================")
-            logger.warn("SEAUX MANQUANTS DETECTES AU DEMARRAGE")
-            logger.warn("Seaux actuels (inventaire complet): $fullInventoryBucketCount")
-            logger.warn("Seaux cibles: $targetBuckets")
-            logger.warn("Seaux manquants: $missingBuckets")
-            logger.warn("Recuperation depuis: ${config.homeBackup}")
-            logger.warn("========================================")
-
-            ChatManager.showActionBar("$missingBuckets seaux manquants - Recuperation...", "e")
-
-            // Preparer les donnees de session avant la recuperation
-            stateData.apply {
-                cachedStations = stations
-                currentStationIndex = 0
-                totalStations = stations.size
-                sessionStartTime = System.currentTimeMillis()
-                stationsCompleted = 0
-                needsWaterRefill = needsWater
-                this.isWaterOnlySession = isWaterOnly
-                waterRefillsRemaining = refillsNeeded
-                cycleStartTime = cycleStart
-                isFirstStationOfSession = true
-                consecutiveStationsWithoutMelon = 0  // Reset du compteur de validation recolte
-                isEarlyDisconnectDueToNoMelon = false
-                melonFoundThisSession = false
-            }
-
-            // Configurer la recuperation de seaux
-            bucketRecoveryStep = 0
-            bucketsToRecover = missingBuckets
-            bucketsRecovered = 0
-            isDepositingExcessBuckets = false
-            stateData.state = BotState.RECOVERING_BUCKETS
-            return
-        } else if (excessBuckets > 0 && config.homeBackup.isNotBlank()) {
-            // SEAUX EN EXCES (> 16) = BUG - deposer dans le coffre BACKUP
-            // Note: Cela n'interfere PAS avec la transition matin car le matin on a 16 seaux max
-            logger.warn("========================================")
-            logger.warn("BUG: SEAUX EN EXCES DETECTES (> 16)")
-            logger.warn("Seaux actuels (inventaire complet): $fullInventoryBucketCount")
-            logger.warn("Maximum autorise: 16")
-            logger.warn("Seaux en exces: $excessBuckets")
-            logger.warn("Depot vers: ${config.homeBackup}")
-            logger.warn("========================================")
-
-            ChatManager.showActionBar("BUG: $excessBuckets seaux en trop - Depot backup...", "c")
-
-            // Preparer les donnees de session avant le depot
-            stateData.apply {
-                cachedStations = stations
-                currentStationIndex = 0
-                totalStations = stations.size
-                sessionStartTime = System.currentTimeMillis()
-                stationsCompleted = 0
-                needsWaterRefill = needsWater
-                this.isWaterOnlySession = isWaterOnly
-                waterRefillsRemaining = refillsNeeded
-                cycleStartTime = cycleStart
-                isFirstStationOfSession = true
-                consecutiveStationsWithoutMelon = 0
-                isEarlyDisconnectDueToNoMelon = false
-                melonFoundThisSession = false
-            }
-
-            // Configurer le depot de seaux excedentaires
-            bucketRecoveryStep = 0
-            bucketsToRecover = 0
-            bucketsRecovered = 0
-            isDepositingExcessBuckets = true
-            bucketsToDepositInBackup = excessBuckets
-            bucketsDepositedInBackup = 0
-            stateData.state = BotState.RECOVERING_BUCKETS
-            return
-        } else if (missingBuckets > 0 && !isRetrieveTransition) {
-            logger.warn("Seaux manquants ($missingBuckets) mais home backup non configure - on continue quand meme")
-        } else if (isRetrieveTransition) {
-            logger.info("Transition matin->jour detectee - recuperation depuis coffre HOME (pas BACKUP)")
-        }
-
         stateData.apply {
-            state = BotState.MANAGING_BUCKETS
             currentStationIndex = 0
             totalStations = stations.size
             sessionStartTime = System.currentTimeMillis()
@@ -448,11 +379,18 @@ object BotCore {
             melonFoundThisSession = false  // Reset pour cette session
         }
 
+        if (startBackupTripIfNeeded("AU DEMARRAGE")) return
+
         val sessionType = if (isWaterOnly) "Remplissage eau" else "Session farming"
         ChatManager.showActionBar("$sessionType - ${stations.size} stations", "a")
-        ChatListener.resetAllDetections()
+        startWithBuckets()
+    }
 
-        // Verifier si on doit gerer les seaux (transition matin/apres-midi)
+    /**
+     * Commence le tour des stations, en passant d'abord par le coffre si le nombre de seaux
+     * doit changer (transition matin/apres-midi).
+     */
+    private fun startWithBuckets() {
         if (BucketManager.needsModeTransition()) {
             bucketManagementStep = 0
             stateData.state = BotState.MANAGING_BUCKETS
@@ -460,6 +398,76 @@ object BotCore {
             BucketManager.saveCurrentMode()
             stateData.state = BotState.TELEPORTING
         }
+    }
+
+    /**
+     * Compare les seaux de l'inventaire a la cible et part au coffre BACKUP s'il en manque
+     * (perdus dans un crash) ou s'il y en a plus de 16.
+     *
+     * @param context Moment de la verification, pour les logs
+     * @return true si le bot part au coffre backup avant de commencer
+     */
+    private fun startBackupTripIfNeeded(context: String): Boolean {
+        // IMPORTANT: Utiliser le comptage de l'inventaire COMPLET (hotbar + inventaire principal)
+        // et non pas seulement la hotbar, car les seaux d'eau ne stackent pas et debordent
+        // dans l'inventaire principal quand il y en a plus de 9
+        val fullInventoryBucketCount = InventoryManager.countAllBucketsInFullInventory()
+        // Utiliser la cible adaptee a l'heure (1 le matin, 16 l'apres-midi/soir)
+        val targetBuckets = BucketManager.getBucketsToKeep()
+        val missingBuckets = targetBuckets - fullInventoryBucketCount
+        // Seaux en EXCES = plus de 16 (maximum absolu) - c'est un BUG, pas une transition normale
+        // Note: Cela n'interfere PAS avec la transition matin car le matin on a 16 seaux max
+        val excessBuckets = fullInventoryBucketCount - 16
+
+        // IMPORTANT: Verifier d'abord si une transition matin->jour est en attente
+        // Si oui, les seaux manquants sont dans le coffre HOME (deposes le matin), pas dans le BACKUP
+        val isRetrieveTransition = BucketManager.needsModeTransition() &&
+            BucketManager.getCurrentMode() != BucketMode.MORNING
+
+        if (missingBuckets > 0 && config.homeBackup.isNotBlank() && !isRetrieveTransition) {
+            // Seaux manquants ET ce n'est PAS une transition matin->jour
+            // -> recuperer depuis le coffre BACKUP (cas crash/perte de seaux)
+            logger.warn("========================================")
+            logger.warn("SEAUX MANQUANTS DETECTES $context")
+            logger.warn("Seaux actuels (inventaire complet): $fullInventoryBucketCount")
+            logger.warn("Seaux cibles: $targetBuckets")
+            logger.warn("Seaux manquants: $missingBuckets")
+            logger.warn("Recuperation depuis: ${config.homeBackup}")
+            logger.warn("========================================")
+
+            ChatManager.showActionBar("$missingBuckets seaux manquants - Recuperation...", "e")
+
+            resetBucketRecoveryState()
+            bucketsToRecover = missingBuckets
+            stateData.state = BotState.RECOVERING_BUCKETS
+            return true
+        }
+
+        if (excessBuckets > 0 && config.homeBackup.isNotBlank()) {
+            // SEAUX EN EXCES (> 16) = BUG - deposer dans le coffre BACKUP
+            logger.warn("========================================")
+            logger.warn("BUG: SEAUX EN EXCES DETECTES $context (> 16)")
+            logger.warn("Seaux actuels (inventaire complet): $fullInventoryBucketCount")
+            logger.warn("Maximum autorise: 16")
+            logger.warn("Seaux en exces: $excessBuckets")
+            logger.warn("Depot vers: ${config.homeBackup}")
+            logger.warn("========================================")
+
+            ChatManager.showActionBar("BUG: $excessBuckets seaux en trop - Depot backup...", "c")
+
+            resetBucketRecoveryState()
+            isDepositingExcessBuckets = true
+            bucketsToDepositInBackup = excessBuckets
+            stateData.state = BotState.RECOVERING_BUCKETS
+            return true
+        }
+
+        if (isRetrieveTransition) {
+            logger.info("Transition matin->jour detectee - recuperation depuis coffre HOME (pas BACKUP)")
+        } else if (missingBuckets > 0) {
+            logger.warn("Seaux manquants ($missingBuckets) mais home backup non configure - on continue quand meme")
+        }
+        return false
     }
 
     /**
@@ -477,24 +485,27 @@ object BotCore {
             return
         }
 
-        val stations = stateData.cachedStations
-        val currentStation = if (stateData.currentStationIndex < stations.size) {
-            stations[stateData.currentStationIndex]
-        } else {
-            "N/A"
+        // Reset des flags de crash
+        stateData.isCrashReconnectPause = false
+        stateData.stateBeforeCrash = null
+
+        // Deconnexion avant le debut de la session: il n'y a rien a reprendre
+        if (stateData.cachedStations.isEmpty()) {
+            logger.info("Aucune session a reprendre - demarrage d'une nouvelle session")
+            startFarmingSession()
+            return
         }
 
         logger.info("========================================")
         logger.info("REPRISE DE SESSION APRES CRASH")
-        logger.info("Station de reprise: $currentStation (${stateData.currentStationIndex + 1}/${stateData.totalStations})")
+        logger.info("Station de reprise: ${currentStationName()} (${stateData.currentStationIndex + 1}/${stateData.totalStations})")
         logger.info("Stations deja completees: ${stateData.stationsCompleted}")
         logger.info("Session eau uniquement: ${stateData.isWaterOnlySession}")
         logger.info("Plante: ${config.selectedPlant}")
         logger.info("========================================")
 
-        // Reset des flags de crash
-        stateData.isCrashReconnectPause = false
-        stateData.stateBeforeCrash = null
+        // Reset des detections de chat (messages recus pendant la connexion)
+        ChatListener.resetAllDetections()
 
         // Reinitialiser le delai adaptatif
         BucketManager.resetAdaptiveDelay()
@@ -502,74 +513,7 @@ object BotCore {
         // Log l'etat des seaux
         BucketManager.logState()
 
-        // Verifier si des seaux manquent et si le home backup est configure
-        // IMPORTANT: Utiliser le comptage de l'inventaire COMPLET (hotbar + inventaire principal)
-        // et non pas seulement la hotbar, car les seaux d'eau ne stackent pas et debordent
-        // dans l'inventaire principal quand il y en a plus de 9
-        val fullInventoryBucketCount = InventoryManager.countAllBucketsInFullInventory()
-        // Utiliser la cible adaptee a l'heure (1 le matin, 16 l'apres-midi/soir)
-        val targetBuckets = BucketManager.getBucketsToKeep()
-        val missingBuckets = targetBuckets - fullInventoryBucketCount
-        // Seaux en EXCES = plus de 16 (maximum absolu) - c'est un BUG
-        val excessBuckets = fullInventoryBucketCount - 16
-
-        // IMPORTANT: Verifier d'abord si une transition matin->jour est en attente
-        // Si oui, les seaux manquants sont dans le coffre HOME (deposes le matin), pas dans le BACKUP
-        val needsTransition = BucketManager.needsModeTransition()
-        val currentMode = BucketManager.getCurrentMode()
-        val isRetrieveTransition = needsTransition &&
-            (currentMode == fr.nix.agribot.bucket.BucketMode.RETRIEVE ||
-             currentMode == fr.nix.agribot.bucket.BucketMode.NORMAL)
-
-        if (missingBuckets > 0 && config.homeBackup.isNotBlank() && !isRetrieveTransition) {
-            // Seaux manquants ET ce n'est PAS une transition matin->jour
-            // -> recuperer depuis le coffre BACKUP (cas crash/perte de seaux)
-            logger.warn("========================================")
-            logger.warn("SEAUX MANQUANTS DETECTES APRES CRASH")
-            logger.warn("Seaux actuels (inventaire complet): $fullInventoryBucketCount")
-            logger.warn("Seaux cibles: $targetBuckets")
-            logger.warn("Seaux manquants: $missingBuckets")
-            logger.warn("Recuperation depuis: ${config.homeBackup}")
-            logger.warn("========================================")
-
-            ChatManager.showActionBar("$missingBuckets seaux manquants - Recuperation...", "e")
-
-            // Configurer la recuperation de seaux
-            bucketRecoveryStep = 0
-            bucketsToRecover = missingBuckets
-            bucketsRecovered = 0
-            isDepositingExcessBuckets = false
-            stateData.state = BotState.RECOVERING_BUCKETS
-            return
-        } else if (excessBuckets > 0 && config.homeBackup.isNotBlank()) {
-            // SEAUX EN EXCES (> 16) = BUG - deposer dans le coffre BACKUP
-            logger.warn("========================================")
-            logger.warn("BUG: SEAUX EN EXCES DETECTES APRES CRASH (> 16)")
-            logger.warn("Seaux actuels (inventaire complet): $fullInventoryBucketCount")
-            logger.warn("Maximum autorise: 16")
-            logger.warn("Seaux en exces: $excessBuckets")
-            logger.warn("Depot vers: ${config.homeBackup}")
-            logger.warn("========================================")
-
-            ChatManager.showActionBar("BUG: $excessBuckets seaux en trop - Depot backup...", "c")
-
-            // Configurer le depot de seaux excedentaires
-            bucketRecoveryStep = 0
-            bucketsToRecover = 0
-            bucketsRecovered = 0
-            isDepositingExcessBuckets = true
-            bucketsToDepositInBackup = excessBuckets
-            bucketsDepositedInBackup = 0
-            stateData.state = BotState.RECOVERING_BUCKETS
-            return
-        } else if (missingBuckets > 0 && !isRetrieveTransition) {
-            logger.warn("Seaux manquants ($missingBuckets) mais home backup non configure - on continue quand meme")
-        } else if (isRetrieveTransition) {
-            logger.info("Transition matin->jour detectee apres crash - recuperation depuis coffre HOME (pas BACKUP)")
-        }
-
-        // Reset des detections de chat
-        ChatListener.resetAllDetections()
+        if (startBackupTripIfNeeded("APRES CRASH")) return
 
         // Reinitialiser l'etat de la premiere station (pour les delais de chargement)
         stateData.isFirstStationOfSession = true
@@ -578,24 +522,35 @@ object BotCore {
         val sessionType = if (stateData.isWaterOnlySession) "Reprise remplissage" else "Reprise farming"
         val stationsRestantes = stateData.totalStations - stateData.currentStationIndex
         ChatManager.showActionBar("$sessionType - $stationsRestantes stations restantes", "a")
-
-        // Verifier si on doit gerer les seaux (transition matin/apres-midi)
-        if (BucketManager.needsModeTransition()) {
-            bucketManagementStep = 0
-            stateData.state = BotState.MANAGING_BUCKETS
-        } else {
-            BucketManager.saveCurrentMode()
-            stateData.state = BotState.TELEPORTING
-        }
+        startWithBuckets()
     }
 
     /**
-     * Arrete le bot.
+     * Nom de la station en cours, "N/A" si aucune.
      */
-    fun stop() {
+    private fun currentStationName(): String {
+        return stateData.cachedStations.getOrNull(stateData.currentStationIndex) ?: "N/A"
+    }
+
+    /**
+     * Arrete le bot et oublie la session en cours: le prochain demarrage repart de zero.
+     * @param reason Raison de l'arret si c'est une erreur, vide si c'est le joueur qui arrete
+     */
+    fun stop(reason: String = "") {
         logger.info("Arret du bot")
         ActionManager.releaseAllKeys()
-        stateData.state = BotState.IDLE
+        ServerConnector.reset()
+        stateData.reset()
+        resetBucketRecoveryState()
+        stationFailures.reset()
+        consecutiveErrors = 0
+        failedRefillCount = 0
+        bucketManagementStep = 0
+        seedFetchingStep = 0
+        waitTicks = 0
+        connectionRetryCount = 0
+        connectionRetryDelayTicks = 0
+        lastStopReason = reason
         config.botEnabled = false
         ChatManager.showActionBar("Bot arrete", "c")
     }
@@ -607,20 +562,23 @@ object BotCore {
     private fun onTick() {
         tickCounter++
 
-        // Reset du flag de deconnexion geree par handleDisconnectedScreen()
-        disconnectionHandledThisTick = false
-
         // OPTIMISATION: Early return si en attente (evite toutes les verifications)
         if (waitTicks > 0) {
             waitTicks--
             return
         }
 
+        // Les longues attentes suivent l'heure reelle: elles restent justes si le PC se met en veille
+        val now = System.currentTimeMillis()
+        if (stateData.state == BotState.PAUSED && now < stateData.pauseEndTime) return
+        if (stateData.state == BotState.WAITING_STARTUP && now < stateData.startupEndTime) return
+
         // Verification periodique de la connexion (sauf si en pause, deconnexion ou idle)
         // Ne pas verifier si la deconnexion a deja ete geree par handleDisconnectedScreen()
         if (!disconnectionHandledThisTick &&
             stateData.state != BotState.IDLE &&
             stateData.state != BotState.PAUSED &&
+            stateData.state != BotState.WAITING_STARTUP &&
             stateData.state != BotState.DISCONNECTING &&
             stateData.state != BotState.ERROR) {
             when (periodicConnectionCheck()) {
@@ -639,7 +597,7 @@ object BotCore {
                             logger.warn("Deconnexion periodique detectee pendant CONNECTING (ServerConnector: ${ServerConnector.state}) - reset et retry")
                             ServerConnector.reset()
                             if (connectionRetryDelayTicks <= 0) {
-                                connectionRetryDelayTicks = calculateRetryDelay()
+                                connectionRetryDelayTicks = RetryPolicy.connectionDelayTicks(connectionRetryCount)
                             }
                         }
                     } else {
@@ -663,6 +621,7 @@ object BotCore {
         if (ChatListener.forcedTeleportDetected &&
             stateData.state != BotState.IDLE &&
             stateData.state != BotState.PAUSED &&
+            stateData.state != BotState.WAITING_STARTUP &&
             stateData.state != BotState.DISCONNECTING &&
             stateData.state != BotState.CONNECTING) {
             handleForcedTeleportDetected()
@@ -709,29 +668,16 @@ object BotCore {
     }
 
     /**
-     * Calcule le delai de retry avec backoff exponentiel.
-     * 5s, 10s, 20s, 40s, 80s, 160s, 300s (plafond 5 min).
+     * Met le bot en pause. Si la pause finit pendant le redemarrage quotidien du serveur,
+     * elle est prolongee jusqu'a 6h40.
+     * @return Duree reelle de la pause en secondes
      */
-    private fun calculateRetryDelay(): Int {
-        val exponent = minOf(connectionRetryCount, 10)
-        val delay = BotConstants.INITIAL_RETRY_DELAY_TICKS * (1 shl exponent)
-        return minOf(delay, BotConstants.MAX_RETRY_DELAY_TICKS)
-    }
-
-    /**
-     * Verifie si le joueur est toujours connecte au serveur.
-     * Si deconnecte, declenche une reconnexion automatique apres 30 secondes.
-     * @param operation Nom de l'operation en cours (pour le message d'erreur)
-     * @return true si connecte, false si deconnecte
-     */
-    private fun checkConnection(operation: String): Boolean {
-        if (!ChatManager.isConnected()) {
-            logger.error("Connexion perdue pendant: $operation - retry dans 30s")
-            ChatManager.showActionBar("Connexion perdue - retry dans 30s...", "e")
-            handleUnexpectedDisconnection()
-            return false
-        }
-        return true
+    private fun pauseFor(seconds: Int): Int {
+        val pauseSeconds = config.adjustPauseForServerRestart(seconds)
+        stateData.pauseEndTime = System.currentTimeMillis() + pauseSeconds * 1000L
+        stateData.state = BotState.PAUSED
+        waitTicks = 0
+        return pauseSeconds
     }
 
     /**
@@ -804,12 +750,15 @@ object BotCore {
 
         // Pas de mot de passe, demarrer directement la session
         startFarmingSession()
+        if (stateData.state == BotState.WAITING_STARTUP) {
+            stop(reason = "Pas connecte au serveur a la fin du minuteur")
+        }
     }
 
     /**
      * Gere la detection d'une teleportation forcee (event actif).
      * Le bot se deconnecte et attend 2 heures avant de se reconnecter.
-     * Si l'eau n'est pas suffisante pour attendre 2h, le bot ne se reconnectera pas.
+     * Si l'eau ne suffit pas pour attendre 2h, il se reconnecte quand meme et remplit tout.
      */
     private fun handleForcedTeleportDetected() {
         logger.warn("========================================")
@@ -831,7 +780,7 @@ object BotCore {
         if (hasEnoughWater) {
             ChatManager.showActionBar("Event detecte! Pause 2h puis reprise", "e")
         } else {
-            ChatManager.showActionBar("Event detecte! Pause 2h - PAS DE RECONNEXION (eau insuffisante)", "c")
+            ChatManager.showActionBar("Event detecte! Pause 2h puis remplissage complet (eau insuffisante)", "c")
         }
 
         // Deconnecter du serveur et preparer la reconnexion
@@ -841,7 +790,6 @@ object BotCore {
         stateData.apply {
             isEventPause = true
             canReconnectAfterEvent = hasEnoughWater
-            pauseEndTime = config.getEventPauseEndTime()
 
             // Reinitialiser pour reprendre a la premiere station comme une nouvelle session
             currentStationIndex = 0
@@ -854,14 +802,12 @@ object BotCore {
             forceFullWaterRefill = true  // Forcer le remplissage complet apres la reconnexion
         }
 
+        pauseFor(AgriConfig.EVENT_PAUSE_SECONDS)
+
         logger.info("Pause event configuree:")
         logger.info("  - Fin de pause: ${java.time.Instant.ofEpochMilli(stateData.pauseEndTime)}")
         logger.info("  - Eau suffisante pour 2h: ${if (hasEnoughWater) "OUI" else "NON (reconnexion quand meme)"}")
         logger.info("  - Station de reprise: premiere station")
-
-        // Passer en pause
-        stateData.state = BotState.PAUSED
-        waitMs(AgriConfig.EVENT_PAUSE_SECONDS * 1000)
     }
 
     /**
@@ -870,27 +816,19 @@ object BotCore {
      */
     private fun handleUnexpectedDisconnection() {
         val currentState = stateData.state
-        val stations = stateData.cachedStations
-        val currentStation = if (stateData.currentStationIndex < stations.size) {
-            stations[stateData.currentStationIndex]
-        } else {
-            "N/A"
-        }
+        val currentStation = currentStationName()
 
         logger.warn("========================================")
         logger.warn("DECONNEXION INATTENDUE DETECTEE")
         logger.warn("Etat au moment du crash: $currentState")
         logger.warn("Station: $currentStation (${stateData.currentStationIndex + 1}/${stateData.totalStations})")
         logger.warn("Stations completees: ${stateData.stationsCompleted}")
-        logger.warn("Le bot va attendre 2 minutes puis se reconnecter")
+        logger.warn("Le bot va attendre puis se reconnecter")
         logger.warn("========================================")
 
         // Fermer tout menu ouvert et relacher les touches
         ActionManager.closeScreen()
         ActionManager.releaseAllKeys()
-
-        // Afficher le message a l'utilisateur
-        ChatManager.showActionBar("Deconnexion! Reconnexion dans 2 min...", "e")
 
         // Preparer la reconnexion
         ServerConnector.disconnectAndPrepareReconnect()
@@ -899,17 +837,14 @@ object BotCore {
         stateData.apply {
             isCrashReconnectPause = true
             stateBeforeCrash = currentState
-            pauseEndTime = System.currentTimeMillis() + (AgriConfig.CRASH_RECONNECT_DELAY_SECONDS * 1000L)
             // On garde currentStationIndex et les autres donnees de session pour reprendre
             isFirstStationOfSession = true  // Reinitialiser car on va recharger le monde
         }
 
-        logger.info("Pause de ${AgriConfig.CRASH_RECONNECT_DELAY_SECONDS / 60} minutes avant reconnexion")
-        logger.info("Reprise a la station: $currentStation (${stateData.currentStationIndex + 1}/${stateData.totalStations})")
-
         // Passer en pause
-        stateData.state = BotState.PAUSED
-        waitMs(AgriConfig.CRASH_RECONNECT_DELAY_SECONDS * 1000)
+        val pauseSeconds = pauseFor(AgriConfig.CRASH_RECONNECT_DELAY_SECONDS)
+        logger.info("Pause de ${pauseSeconds / 60} minutes avant reconnexion")
+        logger.info("Reprise a la station: $currentStation (${stateData.currentStationIndex + 1}/${stateData.totalStations})")
     }
 
     /**
@@ -919,12 +854,7 @@ object BotCore {
      */
     private fun handleHubTransferDetected() {
         val currentState = stateData.state
-        val stations = stateData.cachedStations
-        val currentStation = if (stateData.currentStationIndex < stations.size) {
-            stations[stateData.currentStationIndex]
-        } else {
-            "N/A"
-        }
+        val currentStation = currentStationName()
 
         logger.warn("========================================")
         logger.warn("TRANSFERT VERS LE HUB DETECTE")
@@ -979,27 +909,27 @@ object BotCore {
                 // Delai termine, relancer la connexion
                 connectionRetryCount++
 
-                // Circuit breaker: abandonner apres le max de tentatives
+                // Circuit breaker: apres trop d'echecs, laisser le serveur tranquille un moment
+                // puis reprendre une nouvelle serie de tentatives
                 if (connectionRetryCount > BotConstants.MAX_CONNECTION_RETRIES) {
+                    val cooldownMinutes = BotConstants.CONNECTION_COOLDOWN_TICKS / BotConstants.TICKS_PER_SECOND / 60
                     logger.error("========================================")
-                    logger.error("RECONNEXION ABANDONNEE apres ${BotConstants.MAX_CONNECTION_RETRIES} tentatives")
-                    logger.error("Serveur: ${config.serverAddress}")
+                    logger.error("Serveur injoignable apres ${BotConstants.MAX_CONNECTION_RETRIES} tentatives: ${config.serverAddress}")
+                    logger.error("Nouvelle serie de tentatives dans $cooldownMinutes minutes")
                     logger.error("========================================")
-                    val errorContext = "Reconnexion abandonnee apres ${BotConstants.MAX_CONNECTION_RETRIES} tentatives vers ${config.serverAddress}"
-                    stateData.setError(errorContext, ErrorType.NETWORK_ERROR)
-                    ChatManager.showActionBar("Reconnexion abandonnee (${BotConstants.MAX_CONNECTION_RETRIES} tentatives)", "c")
-                    stateData.state = BotState.ERROR
+                    connectionRetryCount = 0
+                    connectionRetryDelayTicks = BotConstants.CONNECTION_COOLDOWN_TICKS
                     return
                 }
 
                 stateData.clearError()  // Effacer l'erreur precedente avant retry
                 logger.info("Retry connexion (tentative $connectionRetryCount/${BotConstants.MAX_CONNECTION_RETRIES})...")
                 ServerConnector.reset()
-                if (ChatManager.isConnected()) {
+                if (ChatManager.isConnected() && ServerConnector.isOnConfiguredServer()) {
                     // Joueur encore sur le serveur, relancer startConnection
                     ServerConnector.startConnection()
                 } else {
-                    // Joueur deconnecte, utiliser startReconnection
+                    // Joueur deconnecte (ou parti sur un autre serveur), utiliser startReconnection
                     ServerConnector.startReconnection()
                 }
             }
@@ -1045,7 +975,7 @@ object BotCore {
                 stateData.setError(errorContext, ErrorType.NETWORK_ERROR)
 
                 // Backoff exponentiel: 5s, 10s, 20s, ... jusqu'a 5 min max
-                val retryDelay = calculateRetryDelay()
+                val retryDelay = RetryPolicy.connectionDelayTicks(connectionRetryCount)
                 val retryDelaySeconds = retryDelay / 20
                 logger.info("Retry connexion dans ${retryDelaySeconds}s (tentative ${connectionRetryCount + 1}/${BotConstants.MAX_CONNECTION_RETRIES})...")
                 ChatManager.showActionBar("Echec connexion - retry dans ${retryDelaySeconds}s...", "e")
@@ -1060,11 +990,11 @@ object BotCore {
 
     private fun handleManagingBuckets() {
         // Gestion des seaux via le coffre (depot ou recuperation)
-        val mode = BucketManager.getCurrentMode()
-
         when (bucketManagementStep) {
             0 -> {
                 // Etape 1: Se teleporter au coffre
+                managedBucketMode = BucketManager.getCurrentMode()
+                chestOpenAttempts = 0
                 logger.info("Gestion seaux - TP vers coffre: ${config.homeCoffre}")
 
                 // Sauvegarder la position avant teleportation
@@ -1194,46 +1124,54 @@ object BotCore {
             }
             2 -> {
                 // Etape 2: Preparer le depot/recuperation selon le mode
-                when (mode) {
-                    fr.nix.agribot.bucket.BucketMode.MORNING -> {
+                when (managedBucketMode) {
+                    BucketMode.MORNING -> {
                         val toKeep = BucketManager.getBucketsToKeep()
                         val currentBuckets = InventoryManager.countBucketsInPlayerInventoryInChestMenu()
                         if (currentBuckets > toKeep) {
                             val toDeposit = currentBuckets - toKeep
                             logger.info("Depot de $toDeposit seaux dans le coffre (garder $toKeep sur $currentBuckets)")
-                            // Trouver le premier slot de seaux dans l'inventaire
-                            val bucketSlots = InventoryManager.findBucketSlotsInChestMenu()
-                            if (bucketSlots.isNotEmpty()) {
-                                // Trouver un slot vide dans le coffre
-                                emptyChestSlot = InventoryManager.findEmptySlotInChest()
-                                if (emptyChestSlot >= 0) {
-                                    // Sauvegarder le slot original pour remettre le seau au meme endroit
-                                    originalBucketSlot = bucketSlots.first()
-                                    logger.info("Slot original des seaux: $originalBucketSlot")
-                                    // Clic gauche pour prendre les seaux en main
-                                    ActionManager.leftClickSlot(originalBucketSlot)
-                                    bucketsToDepositRemaining = toDeposit
-                                    bucketManagementStep = 3
-                                    wait(4)
-                                } else {
-                                    logger.error("Pas de slot vide dans le coffre pour deposer les seaux!")
-                                    bucketManagementStep = 4
-                                }
-                            } else {
-                                logger.warn("Aucun slot de seaux trouve")
-                                bucketManagementStep = 4
-                            }
+                            // Les seaux peuvent etre en plusieurs piles (les seaux d'eau ne s'empilent pas)
+                            val plan = BucketDepositPlan.create(InventoryManager.findBucketStacksInChestMenu(), toKeep)
+                            wholeStacksToDeposit = plan.wholeStacks
+                            originalBucketSlot = plan.partialStack?.slotIndex ?: -1
+                            bucketsToDepositRemaining = plan.partialStack?.count ?: 0
+                            bucketManagementStep = 8
                         } else {
                             logger.info("Deja le bon nombre de seaux ($currentBuckets <= $toKeep)")
                             bucketManagementStep = 5
                         }
                     }
-                    fr.nix.agribot.bucket.BucketMode.RETRIEVE, fr.nix.agribot.bucket.BucketMode.NORMAL -> {
+                    BucketMode.RETRIEVE, BucketMode.NORMAL -> {
                         logger.info("Recuperation des seaux du coffre")
                         bucketSlotsToProcess = InventoryManager.findBucketSlotsInChest()
                         bucketSlotIndex = 0
                         bucketManagementStep = 6  // Aller a l'etape de recuperation (shift-click)
                     }
+                }
+            }
+            8 -> {
+                // Etape 8: Deposer les piles entieres, puis prendre en main la pile a entamer (mode MORNING)
+                if (wholeStacksToDeposit.isNotEmpty()) {
+                    ActionManager.shiftClickSlot(wholeStacksToDeposit.first())
+                    wholeStacksToDeposit = wholeStacksToDeposit.drop(1)
+                    wait(4)
+                } else if (bucketsToDepositRemaining > 0) {
+                    emptyChestSlot = InventoryManager.findEmptySlotInChest()
+                    if (emptyChestSlot >= 0) {
+                        // Clic gauche pour prendre les seaux en main
+                        logger.info("Slot original des seaux: $originalBucketSlot")
+                        ActionManager.leftClickSlot(originalBucketSlot)
+                        bucketManagementStep = 3
+                        wait(4)
+                    } else {
+                        logger.error("Pas de slot vide dans le coffre pour deposer les seaux!")
+                        bucketManagementStep = 5
+                    }
+                } else {
+                    logger.info("Depot termine - ${InventoryManager.countBucketsInPlayerInventoryInChestMenu()} seaux restants dans l'inventaire")
+                    bucketManagementStep = 5
+                    waitMs(300)
                 }
             }
             3 -> {
@@ -1253,31 +1191,8 @@ object BotCore {
             }
             4 -> {
                 // Etape 4: Reposer le seau restant dans le slot ORIGINAL (comme dans TestActions)
-                if (originalBucketSlot >= 0) {
-                    logger.info("Remise du seau restant dans le slot original ($originalBucketSlot)")
-                    ActionManager.leftClickSlot(originalBucketSlot)
-                } else {
-                    // Fallback: chercher un slot de seaux existant ou utiliser la hotbar
-                    val bucketSlots = InventoryManager.findBucketSlotsInChestMenu()
-                    if (bucketSlots.isNotEmpty()) {
-                        logger.info("Remise du seau sur slot existant (${bucketSlots.first()})")
-                        ActionManager.leftClickSlot(bucketSlots.first())
-                    } else {
-                        // Pas de slot de seaux, utiliser le premier slot de la hotbar
-                        // Dans un menu coffre: hotbar = chestSize + 27 a chestSize + 35
-                        val handler = (client.currentScreen as? net.minecraft.client.gui.screen.ingame.HandledScreen<*>)?.screenHandler
-                        if (handler != null) {
-                            val chestSize = when (handler) {
-                                is net.minecraft.screen.GenericContainerScreenHandler -> handler.rows * 9
-                                else -> 27
-                            }
-                            // Premier slot de la hotbar = chestSize + 27
-                            val hotbarSlot = chestSize + 27
-                            logger.info("Remise du seau dans la hotbar (slot $hotbarSlot)")
-                            ActionManager.leftClickSlot(hotbarSlot)
-                        }
-                    }
-                }
+                logger.info("Remise du seau restant dans le slot original ($originalBucketSlot)")
+                ActionManager.leftClickSlot(originalBucketSlot)
                 val finalCount = InventoryManager.countBucketsInPlayerInventoryInChestMenu()
                 logger.info("Depot termine - $finalCount seaux restants dans l'inventaire")
                 originalBucketSlot = -1  // Reset pour la prochaine utilisation
@@ -1290,9 +1205,8 @@ object BotCore {
                 waitMs(500)
 
                 // Verifier si on est en mode recuperation (RETRIEVE/NORMAL) et si on a assez de seaux
-                if (mode == fr.nix.agribot.bucket.BucketMode.RETRIEVE || mode == fr.nix.agribot.bucket.BucketMode.NORMAL) {
-                    BucketManager.refreshState()
-                    val currentBuckets = BucketManager.state.totalBuckets
+                if (managedBucketMode != BucketMode.MORNING) {
+                    val currentBuckets = InventoryManager.countAllBucketsInFullInventory()
                     val targetBuckets = config.targetBucketCount
                     val missingBuckets = targetBuckets - currentBuckets
 
@@ -1309,9 +1223,8 @@ object BotCore {
                         ChatManager.showActionBar("Coffre home insuffisant - Backup ($missingBuckets manquants)", "e")
 
                         // Configurer la recuperation depuis le coffre BACKUP
-                        bucketRecoveryStep = 0
+                        resetBucketRecoveryState()
                         bucketsToRecover = missingBuckets
-                        bucketsRecovered = 0
                         bucketManagementStep = 0  // Reset pour la prochaine fois
 
                         // Sauvegarder la transition avant d'aller au backup
@@ -1365,8 +1278,10 @@ object BotCore {
         harvestingStep = 0
         harvestingRetries = 0
         plantingStep = 0
+        sneakCheckCount = 0
         waterPouringStep = 0
         waterPouringCheckCount = 0
+        menuClosedDuringWaterCount = 0
         refillingStep = 0
         refillingCheckCount = 0
 
@@ -1538,10 +1453,9 @@ object BotCore {
                         if (menuOpenAttempts >= config.maxMenuOpenAttempts) {
                             // Echec definitif apres plusieurs tentatives
                             logger.error("Echec definitif ouverture station '$currentStation' apres ${config.maxMenuOpenAttempts} tentatives")
-                            stateData.setError("Impossible d'ouvrir la station '$currentStation' apres ${config.maxMenuOpenAttempts} tentatives", ErrorType.STATION_ERROR)
-                            stateData.state = BotState.ERROR
                             menuOpenStep = 0
                             menuOpenAttempts = 0
+                            handleStationFailure("Impossible d'ouvrir la station '$currentStation' apres ${config.maxMenuOpenAttempts} tentatives")
                             return
                         }
                         logger.warn("Echec ouverture station '$currentStation' - Timeout (tentative $menuOpenAttempts/${config.maxMenuOpenAttempts})")
@@ -1565,10 +1479,9 @@ object BotCore {
                     menuOpenAttempts++
                     if (menuOpenAttempts >= config.maxMenuOpenAttempts) {
                         logger.error("Station '$currentStation' fermee pendant stabilisation - Echec definitif")
-                        stateData.setError("Station '$currentStation' se ferme de maniere repetee", ErrorType.STATION_ERROR)
-                        stateData.state = BotState.ERROR
                         menuOpenStep = 0
                         menuOpenAttempts = 0
+                        handleStationFailure("Station '$currentStation' se ferme de maniere repetee")
                         return
                     }
                     logger.warn("Station '$currentStation' fermee pendant stabilisation - Reessai (tentative $menuOpenAttempts/${config.maxMenuOpenAttempts})")
@@ -1577,6 +1490,28 @@ object BotCore {
                 }
             }
         }
+    }
+
+    /**
+     * Gere une station inutilisable. Les premiers echecs passent par une reconnexion;
+     * apres plusieurs echecs de suite sur la meme station, elle est sautee pour ne pas
+     * bloquer toutes les autres.
+     */
+    private fun handleStationFailure(message: String) {
+        ActionManager.releaseAllKeys()
+
+        if (!stationFailures.recordFailure(stateData.currentStationIndex)) {
+            stateData.setError(message, ErrorType.STATION_ERROR)
+            stateData.state = BotState.ERROR
+            return
+        }
+
+        logger.error("$message - station sautee apres ${BotConstants.MAX_STATION_FAILURES} echecs de suite")
+        ChatManager.showLocalMessage("Station '${currentStationName()}' sautee: $message", "c")
+        ActionManager.closeScreen()
+        stationFailures.reset()
+        stateData.currentStationIndex++
+        continueOrFinishSession()
     }
 
     private fun handleHarvesting() {
@@ -1667,6 +1602,11 @@ object BotCore {
                     plantingStep = 2
                     waitMs(200)  // Attendre que l'action soit executee
                 } else {
+                    sneakCheckCount++
+                    if (sneakCheckCount >= BotConstants.MAX_SNEAK_CHECKS) {
+                        handleStationFailure("Impossible de s'accroupir pour planter")
+                        return
+                    }
                     // Sneak pas encore actif, reessayer de l'activer
                     logger.warn("Plantation - sneak non actif, reactivation...")
                     ActionManager.startSneaking()
@@ -1699,6 +1639,11 @@ object BotCore {
         if (MenuDetector.isMenuOpen()) {
             logger.warn("Menu ouvert detecte pendant remplissage eau - fermeture")
             ActionManager.closeScreen()
+            menuClosedDuringWaterCount++
+            if (menuClosedDuringWaterCount >= BotConstants.MAX_MENUS_DURING_WATER) {
+                handleStationFailure("Un menu s'ouvre a la place du versement d'eau")
+                return
+            }
             waterPouringStep = 0  // Reset pour reprendre proprement depuis le debut
             wait(4)  // Attendre que le menu soit ferme
             return
@@ -1812,7 +1757,7 @@ object BotCore {
                 } else {
                     // Les seaux ne sont pas encore en main, reessayer la selection
                     logger.warn("Seaux vides pas encore en main - reessai selection")
-                    BucketManager.selectEmptyBuckets()
+                    refillingStep = 0
                     waitMs(200)
                 }
             }
@@ -1827,12 +1772,20 @@ object BotCore {
                     logger.info("Seaux remplis detectes apres ${refillingCheckCount * BotConstants.REFILLING_CHECK_INTERVAL_MS}ms (${BucketManager.state.waterBucketsCount} seaux d'eau)")
                     refillingStep = 0  // Reset pour la prochaine fois
                     refillingCheckCount = 0
+                    failedRefillCount = 0
                     stateData.state = BotState.FILLING_WATER
                 } else if (refillingCheckCount >= maxChecks) {
                     // Timeout atteint - continuer quand meme
                     logger.warn("Timeout verification seaux apres ${maxChecks * BotConstants.REFILLING_CHECK_INTERVAL_MS}ms - seaux toujours vides, tentative de continuer")
                     refillingStep = 0
                     refillingCheckCount = 0
+                    failedRefillCount++
+                    if (failedRefillCount >= BotConstants.MAX_FAILED_REFILLS) {
+                        failedRefillCount = 0
+                        stateData.setError("La commande /eau ne remplit pas les seaux", ErrorType.BUCKET_ERROR)
+                        stateData.state = BotState.ERROR
+                        return
+                    }
                     stateData.state = BotState.FILLING_WATER
                 } else {
                     // Continuer a attendre
@@ -1848,6 +1801,11 @@ object BotCore {
     private fun handleNextStation() {
         stateData.stationsCompleted++
         stateData.currentStationIndex++
+
+        // Une station terminee: les erreurs precedentes sont oubliees
+        stationFailures.reset()
+        consecutiveErrors = 0
+        stateData.errorRetryCount = 0
 
         // Enregistrer la station dans les statistiques (sauf si c'est une session de remplissage d'eau seul)
         if (!stateData.isWaterOnlySession) {
@@ -1875,10 +1833,17 @@ object BotCore {
             logger.warn("========================================")
             ChatManager.showActionBar("Plantes pas pretes - reconnexion dans ${BotConstants.EARLY_DISCONNECT_RECONNECT_DELAY_MINUTES}min", "e")
             stateData.isEarlyDisconnectDueToNoMelon = true
-            stateData.state = BotState.EMPTYING_REMAINING_BUCKETS
+            startEmptyingBuckets()
             return
         }
 
+        continueOrFinishSession()
+    }
+
+    /**
+     * Passe a la station suivante, ou termine la session s'il n'y en a plus.
+     */
+    private fun continueOrFinishSession() {
         if (stateData.currentStationIndex >= stateData.totalStations) {
             // Toutes les stations terminees
             if (stateData.needsWaterRefill) {
@@ -1896,12 +1861,18 @@ object BotCore {
                 StatsConfig.get().incrementSessionCount(config.selectedPlant)
                 logger.info("Session de farming complete enregistree dans les statistiques")
                 // Vider les seaux
-                stateData.state = BotState.EMPTYING_REMAINING_BUCKETS
+                startEmptyingBuckets()
             }
         } else {
             stateData.state = BotState.TELEPORTING
             waitMs(800)
         }
+    }
+
+    private fun startEmptyingBuckets() {
+        emptyingAttempts = 0
+        emptyingLastCount = -1
+        stateData.state = BotState.EMPTYING_REMAINING_BUCKETS
     }
 
     private fun handleEmptyingRemainingBuckets() {
@@ -1916,6 +1887,16 @@ object BotCore {
         }
 
         BucketManager.refreshState()
+
+        // Compter les clics sans effet (station pleine): ne pas rester bloque ici pour toujours
+        val waterBuckets = BucketManager.state.waterBucketsCount
+        if (waterBuckets == emptyingLastCount) emptyingAttempts++ else emptyingAttempts = 0
+        emptyingLastCount = waterBuckets
+        if (waterBuckets > 0 && emptyingAttempts >= BotConstants.MAX_EMPTYING_ATTEMPTS) {
+            logger.warn("Impossible de vider les $waterBuckets seaux restants - fin de session quand meme")
+            stateData.state = BotState.DISCONNECTING
+            return
+        }
 
         if (BucketManager.hasWaterBuckets()) {
             // Selectionner et vider un seau
@@ -2545,16 +2526,12 @@ object BotCore {
             // Deconnecter du serveur
             ServerConnector.disconnectAndPrepareReconnect()
 
-            // Calculer et stocker le timestamp de fin de pause
-            stateData.pauseEndTime = System.currentTimeMillis() + (pauseSeconds * 1000L)
-
             // Reset du compteur pour la prochaine session
             stateData.consecutiveStationsWithoutMelon = 0
             stateData.melonFoundThisSession = false
 
             // Passer en pause
-            stateData.state = BotState.PAUSED
-            waitMs(pauseSeconds * 1000)
+            pauseFor(pauseSeconds)
             return
         }
 
@@ -2605,15 +2582,7 @@ object BotCore {
 
             // Reinitialiser le delai adaptatif pour la nouvelle session
             BucketManager.resetAdaptiveDelay()
-
-            // Verifier si on doit gerer les seaux (transition matin/apres-midi)
-            if (BucketManager.needsModeTransition()) {
-                bucketManagementStep = 0
-                stateData.state = BotState.MANAGING_BUCKETS
-            } else {
-                BucketManager.saveCurrentMode()
-                stateData.state = BotState.TELEPORTING
-            }
+            startWithBuckets()
 
             logger.info("Session de remplissage fusionnee demarree - ${stateData.waterRefillsRemaining} remplissages restants apres")
             return
@@ -2627,29 +2596,18 @@ object BotCore {
         // Deconnecter du serveur et preparer la reconnexion
         ServerConnector.disconnectAndPrepareReconnect()
 
-        // Calculer et stocker le timestamp de fin de pause
-        stateData.pauseEndTime = System.currentTimeMillis() + (pauseSeconds * 1000L)
-
         // Passer en pause
-        stateData.state = BotState.PAUSED
-        waitMs(pauseSeconds * 1000)
+        pauseFor(pauseSeconds)
     }
 
     private fun handlePaused() {
         // Fin de pause, verifier le type de pause
         if (stateData.isCrashReconnectPause) {
             // Pause due a une deconnexion inattendue (crash)
-            val stations = stateData.cachedStations
-            val currentStation = if (stateData.currentStationIndex < stations.size) {
-                stations[stateData.currentStationIndex]
-            } else {
-                "N/A"
-            }
-
             logger.info("========================================")
             logger.info("FIN DE PAUSE CRASH - RECONNEXION")
             logger.info("Etat avant crash: ${stateData.stateBeforeCrash}")
-            logger.info("Reprise a la station: $currentStation (${stateData.currentStationIndex + 1}/${stateData.totalStations})")
+            logger.info("Reprise a la station: ${currentStationName()} (${stateData.currentStationIndex + 1}/${stateData.totalStations})")
             logger.info("========================================")
 
             ChatManager.showActionBar("Fin pause - Reconnexion et reprise...", "a")
@@ -2671,6 +2629,9 @@ object BotCore {
                 currentStationIndex = 0
                 stationsCompleted = 0
                 isFirstStationOfSession = true
+                // Retenter la recolte, pas un simple remplissage d'eau
+                waterRefillsRemaining = 0
+                isWaterOnlySession = false
             }
         } else if (stateData.isEventPause) {
             // Pause due a un event (teleportation forcee)
@@ -2716,15 +2677,10 @@ object BotCore {
 
     private fun handleError() {
         // Construire un message d'erreur detaille avec le contexte
-        // OPTIMISATION: utiliser le cache au lieu de recalculer
-        val stations = stateData.cachedStations
-        val currentStation = if (stateData.currentStationIndex < stations.size) {
-            stations[stateData.currentStationIndex]
-        } else {
-            "N/A"
-        }
+        val currentStation = currentStationName()
 
-        val retryDelaySeconds = config.connectionRetryDelaySeconds
+        consecutiveErrors++
+        val retryDelaySeconds = RetryPolicy.errorDelaySeconds(config.connectionRetryDelaySeconds, consecutiveErrors)
         val errorType = stateData.errorType
         val isRecoverable = errorType.isRecoverable && config.autoRecoveryEnabled
 
@@ -2774,7 +2730,7 @@ object BotCore {
                 }
             }
 
-            stop()
+            stop(reason = stateData.errorMessage)
             return
         }
 
@@ -2789,7 +2745,7 @@ object BotCore {
 
         // Passer en mode reconnexion automatique apres le delai configure
         logger.info("Passage en mode reconnexion automatique ($retryDelaySeconds secondes)...")
-        connectionRetryDelayTicks = config.getConnectionRetryDelayTicks()
+        connectionRetryDelayTicks = retryDelaySeconds * BotConstants.TICKS_PER_SECOND
         connectionSuccessLogged = false  // Reset pour nouvelle connexion
         stateData.isCrashReconnectPause = true  // Pour reprendre la session
         stateData.stateBeforeCrash = BotState.TELEPORTING  // Reprendre au debut de la station

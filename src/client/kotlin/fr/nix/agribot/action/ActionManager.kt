@@ -373,7 +373,12 @@ object ActionManager {
      */
     fun closeScreen() {
         client.execute {
-            client.setScreen(null)
+            if (client.currentScreen is net.minecraft.client.gui.screen.ingame.HandledScreen<*>) {
+                // Previent aussi le serveur, sinon le coffre reste ouvert de son cote
+                client.player?.closeHandledScreen()
+            } else {
+                client.setScreen(null)
+            }
             logger.debug("Fermeture ecran")
         }
     }

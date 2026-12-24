@@ -99,6 +99,10 @@ object ServerConnector {
         ConnectionState.MOVING_BACKWARD
     )
 
+    /** Nombre d'essais du menu boussole (menu qui ne s'ouvre pas ou hache absente) */
+    private var compassMenuAttempts = 0
+    private const val MAX_COMPASS_MENU_ATTEMPTS = 5
+
     /** Compteur pour les timeouts */
     private var waitCounter = 0
 
@@ -155,6 +159,7 @@ object ServerConnector {
         state = ConnectionState.SENDING_LOGIN
         subStep = 0
         reconnectAttempts = 0
+        compassMenuAttempts = 0
         waitCounter = 0
         errorMessage = ""
 
@@ -172,6 +177,7 @@ object ServerConnector {
         state = ConnectionState.IDLE
         subStep = 0
         reconnectAttempts = 0
+        compassMenuAttempts = 0
         waitCounter = 0
         errorMessage = ""
         savedServerInfo = null
@@ -195,6 +201,17 @@ object ServerConnector {
     fun isConnected(): Boolean {
         return state == ConnectionState.CONNECTED
     }
+
+    /**
+     * Verifie que le joueur est bien sur le serveur de la configuration.
+     * Le mot de passe ne doit jamais partir vers un autre serveur ou un monde solo.
+     */
+    fun isOnConfiguredServer(): Boolean {
+        val currentAddress = ChatManager.getCurrentServerAddress() ?: return false
+        return parseAddress(currentAddress) == parseAddress(config.serverAddress)
+    }
+
+    private fun parseAddress(address: String): ServerAddress = ServerAddress.parse(address.trim().lowercase())
 
     /**
      * Traite un tick de la machine d'etat de connexion.
@@ -236,6 +253,13 @@ object ServerConnector {
     // ==================== HANDLERS ====================
 
     private fun handleSendingLogin() {
+        if (!isOnConfiguredServer()) {
+            errorMessage = "Mauvais serveur - mot de passe non envoye"
+            logger.error("$errorMessage (serveur attendu: ${config.serverAddress})")
+            state = ConnectionState.ERROR
+            return
+        }
+
         // Envoyer la commande /login
         val password = config.loginPassword
         logger.info("Envoi commande /login ****")
@@ -320,10 +344,23 @@ object ServerConnector {
             }
         } else if (waitCounter >= 100) { // Timeout 5 secondes
             logger.warn("Timeout attente menu boussole")
-            // Reessayer d'ouvrir
-            state = ConnectionState.OPENING_COMPASS_MENU
-            waitCounter = 0
             menuJustOpened = false
+            retryCompassMenu("Le menu de la boussole ne s'ouvre pas")
+        }
+    }
+
+    /**
+     * Rouvre le menu de la boussole, ou passe en erreur apres trop d'essais.
+     */
+    private fun retryCompassMenu(message: String) {
+        compassMenuAttempts++
+        waitCounter = 0
+        if (compassMenuAttempts >= MAX_COMPASS_MENU_ATTEMPTS) {
+            errorMessage = message
+            state = ConnectionState.ERROR
+            ChatManager.showActionBar(errorMessage, "c")
+        } else {
+            state = ConnectionState.OPENING_COMPASS_MENU
         }
     }
 
@@ -342,16 +379,7 @@ object ServerConnector {
             logger.warn("Hache en netherite non trouvee dans le menu")
             // Fermer le menu et reessayer
             ActionManager.pressEscape()
-            waitCounter++
-            if (waitCounter >= 3) {
-                errorMessage = "Hache en netherite non trouvee"
-                state = ConnectionState.ERROR
-                ChatManager.showActionBar(errorMessage, "c")
-            } else {
-                // Reessayer d'ouvrir le menu
-                state = ConnectionState.OPENING_COMPASS_MENU
-                waitCounter = 0
-            }
+            retryCompassMenu("Hache en netherite non trouvee")
         }
     }
 
@@ -376,7 +404,13 @@ object ServerConnector {
             // Attendre 7 secondes ET que la connexion soit retablie
             // Pendant le transfert proxy, la connexion revient apres ~1 seconde
             if (waitCounter >= 140) { // 7 secondes apres fermeture du menu
-                if (isConnected) {
+                if (isConnected && InventoryManager.hasCompassInHotbar()) {
+                    // La boussole est toujours la: le transfert a echoue, on est encore sur le hub
+                    logger.warn("Toujours sur le hub apres le clic - nouvelle tentative plus tard")
+                    errorMessage = "Transfert vers le serveur de jeu echoue"
+                    state = ConnectionState.ERROR
+                    menuJustClosed = false
+                } else if (isConnected) {
                     logger.info("Connexion au serveur de jeu reussie!")
                     menuJustClosed = false
                     // Passer au mouvement initial ou directement connecte
@@ -442,6 +476,10 @@ object ServerConnector {
 
         logger.info("Reconnexion au serveur: $serverAddress")
 
+        // Changer d'etat avant l'action: elle peut s'executer tout de suite et finir en erreur
+        state = ConnectionState.WAITING_CONNECTION_ESTABLISHED
+        waitCounter = 0
+
         client.execute {
             try {
                 // Creer ServerInfo si on n'en a pas
@@ -471,9 +509,6 @@ object ServerConnector {
                 state = ConnectionState.ERROR
             }
         }
-
-        state = ConnectionState.WAITING_CONNECTION_ESTABLISHED
-        waitCounter = 0
     }
 
     private fun handleWaitingConnectionEstablished() {
@@ -634,6 +669,10 @@ object ServerConnector {
         logger.info("========================================")
 
         reconnectAttempts = 0
+        compassMenuAttempts = 0
+        menuJustOpened = false
+        menuJustClosed = false
+        errorMessage = ""
         state = ConnectionState.WAITING_RECONNECT
         waitCounter = 0
         connectionEstablishedLogged = false
