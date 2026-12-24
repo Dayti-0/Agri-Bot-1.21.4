@@ -33,6 +33,13 @@ class BucketDepositPlanTest {
     }
 
     @Test
+    fun `le seau garde est dans la hotbar`() {
+        // Slot 27 = inventaire principal, slot 54 = hotbar
+        val stacks = listOf(BucketStack(27, 1), BucketStack(54, 16))
+        assertEquals(BucketDepositPlan(listOf(27), BucketStack(54, 15)), BucketDepositPlan.create(stacks, toKeep = 1))
+    }
+
+    @Test
     fun `rien a deposer`() {
         val empty = BucketDepositPlan(emptyList(), null)
         assertEquals(empty, BucketDepositPlan.create(stacks(1), toKeep = 1))
