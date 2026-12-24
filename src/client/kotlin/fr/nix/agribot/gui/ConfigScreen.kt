@@ -31,10 +31,15 @@ class ConfigScreen(private val parent: Screen? = null) : Screen(Text.literal("Ag
     private lateinit var boostField: TextFieldWidget
     private lateinit var waterDurationButton: ButtonWidget
 
-    private var scrollOffset = 0
-    private var visibleStations = 8  // Nombre de stations visibles a l'ecran (calculé dynamiquement)
-    private val fieldHeight = 22
+    private val fields = ScreenFields()
+    private var firstOpening = true  // Au retour sur l'ecran, garder les choix pas encore sauvegardes
+
+    // Stations: une colonne quand 8 lignes tiennent a l'ecran, sinon jusqu'a 3 colonnes
+    private var scrollRow = 0
+    private var visibleRows = 8  // Nombre de lignes visibles a l'ecran (calculé dynamiquement)
+    private var stationColumns = 1
     private val fieldSpacing = 24
+    private val columnSpacing = 138
     private var stationsStartY = 143  // Position Y de départ des stations (calculée dans init)
     private var selectedWaterDurationIndex = 0
     private var selectedPlantIndex = 0
@@ -52,9 +57,15 @@ class ConfigScreen(private val parent: Screen? = null) : Screen(Text.literal("Ag
         // Verifier si le bot est actif (empeche le changement de plante)
         isBotActive = BotCore.stateData.state != BotState.IDLE
 
-        // Trouver l'index de la plante actuelle
-        selectedPlantIndex = plantNames.indexOf(config.selectedPlant)
-        if (selectedPlantIndex == -1) selectedPlantIndex = 0
+        // Trouver l'index de la plante actuelle et de la duree d'eau
+        if (firstOpening || isBotActive) {
+            selectedPlantIndex = plantNames.indexOf(config.selectedPlant).coerceAtLeast(0)
+        }
+        if (firstOpening) {
+            selectedWaterDurationIndex = AgriConfig.WATER_DURATIONS.indexOf(config.waterDurationMinutes)
+            if (selectedWaterDurationIndex == -1) selectedWaterDurationIndex = AgriConfig.WATER_DURATIONS.size - 1
+        }
+        firstOpening = false
 
         // Bouton fleche gauche (desactive si bot actif)
         plantLeftButton = ButtonWidget.builder(Text.literal("<")) { _ ->
@@ -75,88 +86,66 @@ class ConfigScreen(private val parent: Screen? = null) : Screen(Text.literal("Ag
         addDrawableChild(plantRightButton)
 
         // Champ boost
-        boostField = TextFieldWidget(textRenderer, centerX + 10, startY, 60, 20, Text.literal("Boost"))
-        boostField.text = config.growthBoost.toInt().toString()
-        boostField.setMaxLength(5)
+        boostField = fields.create(textRenderer, "Boost", centerX + 10, startY, 60, AgriConfig.formatBoost(config.growthBoost), 6)
         addDrawableChild(boostField)
 
         // === Section Coffre ===
         val coffreY = startY + 30
 
         // Home coffre pour depot/recuperation des seaux
-        coffreField = TextFieldWidget(textRenderer, centerX - 150, coffreY, 95, 20, Text.literal("Coffre"))
-        coffreField.text = config.homeCoffre
-        coffreField.setMaxLength(30)
+        coffreField = fields.create(textRenderer, "Coffre", centerX - 150, coffreY, 95, config.homeCoffre, MAX_HOME_LENGTH)
         addDrawableChild(coffreField)
 
         // Home backup pour recuperation de seaux apres crash
-        backupField = TextFieldWidget(textRenderer, centerX - 48, coffreY, 95, 20, Text.literal("Backup"))
-        backupField.text = config.homeBackup
-        backupField.setMaxLength(30)
+        backupField = fields.create(textRenderer, "Backup", centerX - 48, coffreY, 95, config.homeBackup, MAX_HOME_LENGTH)
         addDrawableChild(backupField)
 
         // Home graines pour recuperation de graines
-        grainesField = TextFieldWidget(textRenderer, centerX + 55, coffreY, 95, 20, Text.literal("Graines"))
-        grainesField.text = config.homeGraines
-        grainesField.setMaxLength(30)
+        grainesField = fields.create(textRenderer, "Graines", centerX + 55, coffreY, 95, config.homeGraines, MAX_HOME_LENGTH)
         addDrawableChild(grainesField)
 
         // === Section Mouvement ===
         val mouvementY = coffreY + 28
 
         // Home mouvement pour le mouvement initial apres connexion
-        mouvementField = TextFieldWidget(textRenderer, centerX - 100, mouvementY, 200, 20, Text.literal("Mouvement"))
-        mouvementField.text = config.homeMouvement
-        mouvementField.setMaxLength(30)
+        mouvementField = fields.create(textRenderer, "Mouvement", centerX - 150, mouvementY, 170, config.homeMouvement, MAX_HOME_LENGTH)
         addDrawableChild(mouvementField)
+
+        // Bouton pour changer la duree d'eau des stations
+        waterDurationButton = ButtonWidget.builder(waterDurationText()) { _ ->
+            // Cycle vers la prochaine valeur
+            selectedWaterDurationIndex = (selectedWaterDurationIndex + 1) % AgriConfig.WATER_DURATIONS.size
+            waterDurationButton.message = waterDurationText()
+        }.dimensions(centerX + 55, mouvementY, 70, 20).build()
+        addDrawableChild(waterDurationButton)
 
         // === Section Mot de passe ===
         val passwordY = mouvementY + 28
 
         // Mot de passe pour /login
-        passwordField = TextFieldWidget(textRenderer, centerX - 100, passwordY, 200, 20, Text.literal("Password"))
-        passwordField.text = config.loginPassword
-        passwordField.setMaxLength(50)
+        passwordField = fields.create(textRenderer, "Password", centerX - 150, passwordY, 200, config.loginPassword, 50)
         addDrawableChild(passwordField)
-
-        // === Section Duree eau ===
-        val waterY = passwordY + 28
-
-        // Trouver l'index de la duree actuelle
-        selectedWaterDurationIndex = AgriConfig.WATER_DURATIONS.indexOf(config.waterDurationMinutes)
-        if (selectedWaterDurationIndex == -1) selectedWaterDurationIndex = AgriConfig.WATER_DURATIONS.size - 1
-
-        // Bouton pour changer la duree d'eau
-        waterDurationButton = ButtonWidget.builder(Text.literal(AgriConfig.formatDuration(config.waterDurationMinutes))) { _ ->
-            // Cycle vers la prochaine valeur
-            selectedWaterDurationIndex = (selectedWaterDurationIndex + 1) % AgriConfig.WATER_DURATIONS.size
-            val newDuration = AgriConfig.WATER_DURATIONS[selectedWaterDurationIndex]
-            waterDurationButton.message = Text.literal(AgriConfig.formatDuration(newDuration))
-        }.dimensions(centerX + 30, waterY, 70, 20).build()
-        addDrawableChild(waterDurationButton)
+        addDrawableChild(fields.hide(passwordField))
 
         // === Section Stations (scrollable) ===
-        stationsStartY = waterY + 35
+        stationsStartY = passwordY + 35
         stationFields.clear()
 
         // Calculer le nombre de stations visibles en fonction de l'espace disponible
-        val bottomMargin = 60  // Espace pour "Stations actives" (height-50) et boutons (height-30)
+        val bottomMargin = 34  // Espace pour les boutons (height-30)
         val availableHeight = height - stationsStartY - bottomMargin
-        visibleStations = maxOf(1, minOf(8, availableHeight / fieldSpacing))
+        visibleRows = (availableHeight / fieldSpacing).coerceIn(1, 8)
+        stationColumns = if (visibleRows == 8) 1 else ((width - 10) / columnSpacing).coerceIn(1, 3)
+        scrollRow = scrollRow.coerceIn(0, lastRow())
 
-        // Creer les 30 champs de stations (mais on n'affiche que visibleStations)
-        for (i in 0 until 30) {
-            val field = TextFieldWidget(
-                textRenderer,
-                centerX - 100,
-                stationsStartY + (i * fieldSpacing),
-                200,
-                20,
-                Text.literal("Station ${i + 1}")
+        // Creer les 30 champs de stations (mais on n'affiche que les lignes visibles)
+        val stationWidth = if (stationColumns == 1) 200 else 115
+        val firstColumnX = if (stationColumns == 1) centerX - 100 else centerX - stationColumns * columnSpacing / 2 + 20
+        for (i in 0 until AgriConfig.STATION_COUNT) {
+            val x = firstColumnX + (i % stationColumns) * columnSpacing
+            stationFields.add(
+                fields.create(textRenderer, "Station ${i + 1}", x, stationsStartY, stationWidth, config.stations.getOrElse(i) { "" }, MAX_HOME_LENGTH)
             )
-            field.text = config.stations.getOrElse(i) { "" }
-            field.setMaxLength(30)
-            stationFields.add(field)
         }
 
         // Ajouter seulement les champs visibles
@@ -177,15 +166,16 @@ class ConfigScreen(private val parent: Screen? = null) : Screen(Text.literal("Ag
         }.dimensions(centerX + 5, buttonY, 100, 20).build())
 
         // === Boutons de test (en haut a droite) ===
-        val testButtonX = width - 110
-        val testButtonWidth = 100
+        val testButtonX = width - 90
+        val testButtonWidth = 80
+        val canRunTests = !isBotActive && client?.player != null  // Les tests agissent dans le jeu
 
         // Test transition matin (deposer seaux)
         val testMatinButton = ButtonWidget.builder(Text.literal("Matin")) { _ ->
             close()
             TestActions.testTransitionMatin()
         }.dimensions(testButtonX, 15, testButtonWidth, 16).build()
-        testMatinButton.active = !isBotActive
+        testMatinButton.active = canRunTests
         addDrawableChild(testMatinButton)
 
         // Test transition apres-midi (recuperer seaux)
@@ -193,7 +183,7 @@ class ConfigScreen(private val parent: Screen? = null) : Screen(Text.literal("Ag
             close()
             TestActions.testTransitionApresMidi()
         }.dimensions(testButtonX, 33, testButtonWidth, 16).build()
-        testApremButton.active = !isBotActive
+        testApremButton.active = canRunTests
         addDrawableChild(testApremButton)
 
         // Test remplissage eau
@@ -201,7 +191,7 @@ class ConfigScreen(private val parent: Screen? = null) : Screen(Text.literal("Ag
             close()
             TestActions.testRemplissageEau()
         }.dimensions(testButtonX, 51, testButtonWidth, 16).build()
-        testEauButton.active = !isBotActive
+        testEauButton.active = canRunTests
         addDrawableChild(testEauButton)
 
         // Test planter (TP + recolte + plantation)
@@ -209,7 +199,7 @@ class ConfigScreen(private val parent: Screen? = null) : Screen(Text.literal("Ag
             close()
             TestActions.testPlanter()
         }.dimensions(testButtonX, 69, testButtonWidth, 16).build()
-        testPlanterButton.active = !isBotActive
+        testPlanterButton.active = canRunTests
         addDrawableChild(testPlanterButton)
 
         // === Bouton Auto-Reponse (en haut a gauche) ===
@@ -226,19 +216,35 @@ class ConfigScreen(private val parent: Screen? = null) : Screen(Text.literal("Ag
         }.dimensions(10, 38, 50, 16).build())
     }
 
+    private fun waterDurationText(): Text =
+        Text.literal(AgriConfig.formatDuration(AgriConfig.WATER_DURATIONS[selectedWaterDurationIndex]))
+
+    /** Derniere position possible du defilement des stations */
+    private fun lastRow(): Int {
+        val rows = (AgriConfig.STATION_COUNT + stationColumns - 1) / stationColumns
+        return maxOf(0, rows - visibleRows)
+    }
+
+    /** Stations affichees selon le defilement */
+    private fun visibleStationIndexes(): IntRange {
+        val first = scrollRow * stationColumns
+        return first until minOf(first + visibleRows * stationColumns, AgriConfig.STATION_COUNT)
+    }
+
     private fun updateVisibleFields() {
         // Retirer tous les champs de station
         stationFields.forEach { remove(it) }
 
         // Ajouter seulement les champs visibles selon le scroll
-        for (i in 0 until visibleStations) {
-            val stationIndex = scrollOffset + i
-            if (stationIndex < 30) {
-                val field = stationFields[stationIndex]
-                field.y = stationsStartY + (i * fieldSpacing)
-                addDrawableChild(field)
-            }
+        for (stationIndex in visibleStationIndexes()) {
+            val field = stationFields[stationIndex]
+            field.y = stationsStartY + (stationIndex / stationColumns - scrollRow) * fieldSpacing
+            addDrawableChild(field)
         }
+
+        // Un champ qui n'est plus affiche ne doit plus recevoir ce qui est tape
+        val focusedStation = stationFields.indexOfFirst { it === focused }
+        if (focusedStation >= 0 && focusedStation !in visibleStationIndexes()) focused = null
     }
 
     override fun renderBackground(context: DrawContext, mouseX: Int, mouseY: Int, delta: Float) {
@@ -254,7 +260,7 @@ class ConfigScreen(private val parent: Screen? = null) : Screen(Text.literal("Ag
         context.drawCenteredTextWithShadow(textRenderer, title, centerX, 15, 0xFFFFFF)
 
         // Label section Tests (en haut a droite)
-        context.drawTextWithShadow(textRenderer, "Tests:", width - 110, 5, 0xFF5555)
+        context.drawTextWithShadow(textRenderer, "Tests:", width - 90, 5, 0xFF5555)
 
         // Label section Auto-Reponse (en haut a gauche)
         context.drawTextWithShadow(textRenderer, "Chat:", 10, 5, 0x55FF55)
@@ -275,8 +281,10 @@ class ConfigScreen(private val parent: Screen? = null) : Screen(Text.literal("Ag
 
         // Afficher le temps de croissance calcule
         val plantData = Plants.get(selectedPlant)
-        val boost = boostField.text.toFloatOrNull() ?: 0f
-        if (plantData != null) {
+        val boost = AgriConfig.parseBoost(boostField.text)
+        if (boost == null) {
+            context.drawTextWithShadow(textRenderer, "invalide", centerX + 80, 55, 0xFF5555)
+        } else if (plantData != null) {
             val temps = plantData.tempsTotalCroissance(boost)
             val tempsStr = Plants.formatTemps(temps)
             context.drawTextWithShadow(textRenderer, "= $tempsStr", centerX + 80, 55, 0x55FF55)
@@ -288,38 +296,36 @@ class ConfigScreen(private val parent: Screen? = null) : Screen(Text.literal("Ag
         context.drawTextWithShadow(textRenderer, "Home Graines", centerX + 55, 70, 0xAAAAAA)
 
         // Label section Mouvement
-        context.drawTextWithShadow(textRenderer, "Home mouvement (fix msg):", centerX - 100, 98, 0xAAAAAA)
+        context.drawTextWithShadow(textRenderer, "Home mouvement (fix msg):", centerX - 150, 98, 0xAAAAAA)
 
         // Label section Mot de passe
-        context.drawTextWithShadow(textRenderer, "Mot de passe /login:", centerX - 100, 126, 0xAAAAAA)
+        context.drawTextWithShadow(textRenderer, "Mot de passe /login:", centerX - 150, 126, 0xAAAAAA)
 
         // Label section Duree eau
-        context.drawTextWithShadow(textRenderer, "Duree eau stations:", centerX - 100, 154, 0xAAAAAA)
+        context.drawTextWithShadow(textRenderer, "Duree eau stations:", centerX + 55, 98, 0xAAAAAA)
 
         // Titre section Stations
-        val stationsTitleY = stationsStartY - 10
-        context.drawTextWithShadow(textRenderer, "Stations", centerX - 100, stationsTitleY, 0xFFFF55)
+        val stationsTitleY = stationsStartY - 11
+        val activeCount = stationFields.count { it.text.isNotBlank() }
+        val scrollHint = if (lastRow() > 0) " - molette pour voir la suite" else ""
+        context.drawTextWithShadow(
+            textRenderer, "Stations: $activeCount/${AgriConfig.STATION_COUNT} actives$scrollHint",
+            stationFields.first().x - 20, stationsTitleY, 0xFFFF55
+        )
 
         // Labels des stations visibles
-        for (i in 0 until visibleStations) {
-            val stationIndex = scrollOffset + i
-            if (stationIndex < 30) {
-                val y = stationsStartY + (i * fieldSpacing) + 5
-                context.drawTextWithShadow(textRenderer, "${stationIndex + 1}.", centerX - 120, y, 0xAAAAAA)
-            }
+        for (stationIndex in visibleStationIndexes()) {
+            val field = stationFields[stationIndex]
+            context.drawTextWithShadow(textRenderer, "${stationIndex + 1}.", field.x - 20, field.y + 6, 0xAAAAAA)
         }
-
-        // Info en bas
-        val activeCount = stationFields.count { it.text.isNotBlank() }
-        context.drawCenteredTextWithShadow(textRenderer, "Stations actives: $activeCount/30", centerX, height - 50, 0x888888)
 
         super.render(context, mouseX, mouseY, delta)
     }
 
     override fun mouseScrolled(mouseX: Double, mouseY: Double, horizontalAmount: Double, verticalAmount: Double): Boolean {
         // Scroll pour les stations
-        val newOffset = scrollOffset - verticalAmount.toInt()
-        scrollOffset = newOffset.coerceIn(0, 30 - visibleStations)
+        val newRow = scrollRow - verticalAmount.toInt()
+        scrollRow = newRow.coerceIn(0, lastRow())
         updateVisibleFields()
         return true
     }
@@ -329,13 +335,13 @@ class ConfigScreen(private val parent: Screen? = null) : Screen(Text.literal("Ag
 
         // Sauvegarder la plante et le boost
         config.selectedPlant = plantNames[selectedPlantIndex]
-        config.growthBoost = boostField.text.toFloatOrNull() ?: 29f
+        config.growthBoost = AgriConfig.parseBoost(boostField.text) ?: config.growthBoost
 
         // Sauvegarder le coffre, le backup, les graines et le mouvement
-        config.homeCoffre = coffreField.text
-        config.homeBackup = backupField.text
-        config.homeGraines = grainesField.text
-        config.homeMouvement = mouvementField.text
+        config.homeCoffre = coffreField.text.trim()
+        config.homeBackup = backupField.text.trim()
+        config.homeGraines = grainesField.text.trim()
+        config.homeMouvement = mouvementField.text.trim()
 
         // Sauvegarder le mot de passe
         config.loginPassword = passwordField.text
@@ -344,7 +350,7 @@ class ConfigScreen(private val parent: Screen? = null) : Screen(Text.literal("Ag
         config.waterDurationMinutes = AgriConfig.WATER_DURATIONS[selectedWaterDurationIndex]
 
         // Sauvegarder les stations
-        for (i in 0 until 30) {
+        for (i in 0 until AgriConfig.STATION_COUNT) {
             config.setStation(i, stationFields[i].text)
         }
 
@@ -356,5 +362,9 @@ class ConfigScreen(private val parent: Screen? = null) : Screen(Text.literal("Ag
 
     override fun close() {
         client?.setScreen(parent)
+    }
+
+    companion object {
+        private const val MAX_HOME_LENGTH = 30
     }
 }

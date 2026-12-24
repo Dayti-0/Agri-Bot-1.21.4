@@ -165,6 +165,22 @@ data class AgriConfig(
             }
         }
 
+        /**
+         * Lit un boost tape au clavier ("29", "29.5" ou "29,5"), limite a 0-1000 %.
+         * @return Le boost, ou null si ce n'est pas un nombre
+         */
+        fun parseBoost(text: String): Float? {
+            val boost = text.trim().replace(',', '.').toFloatOrNull() ?: return null
+            return if (boost.isFinite()) boost.coerceIn(0f, MAX_GROWTH_BOOST) else null
+        }
+
+        /**
+         * Formate un boost sans decimale inutile. Ex: 29.0 -> "29", 29.5 -> "29.5"
+         */
+        fun formatBoost(boost: Float): String {
+            return if (boost % 1f == 0f) boost.toInt().toString() else boost.toString()
+        }
+
         private fun getConfigFile(): File {
             val configDir = FabricLoader.getInstance().configDir.toFile()
             return File(configDir, "agribot.json")

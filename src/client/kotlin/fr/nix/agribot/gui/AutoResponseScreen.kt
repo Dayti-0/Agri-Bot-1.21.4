@@ -20,68 +20,51 @@ class AutoResponseScreen(private val parent: Screen?) : Screen(Text.literal("Agr
     private lateinit var enabledButton: ButtonWidget
     private lateinit var testModeButton: ButtonWidget
     private lateinit var damnFriendsField: TextFieldWidget
+    private val hasEnvironmentKey = !System.getenv("MISTRAL_API_KEY").isNullOrBlank()
 
-    private var isEnabled: Boolean = true
-    private var isTestMode: Boolean = false
+    private val fields = ScreenFields()
+
+    // Valeurs de depart, puis choix en cours (gardes quand la fenetre change de taille)
+    private var isEnabled: Boolean = AutoResponseConfig.get().enabled
+    private var isTestMode: Boolean = AutoResponseConfig.get().testModeActive
 
     override fun init() {
         super.init()
 
         val config = AutoResponseConfig.get()
         val centerX = width / 2
-        var currentY = 40
-
-        isEnabled = config.enabled
-        isTestMode = config.testModeActive
 
         // === Section API Key ===
-        val apiKeyLabel = "Cle API Mistral:"
-        apiKeyField = TextFieldWidget(textRenderer, centerX - 150, currentY + 12, 300, 20, Text.literal("API Key"))
-        apiKeyField.text = config.mistralApiKey
-        apiKeyField.setMaxLength(100)
+        apiKeyField = fields.create(textRenderer, "API Key", centerX - 150, API_KEY_Y + 12, 250, config.mistralApiKey, 100)
         addDrawableChild(apiKeyField)
-        currentY += 45
+        addDrawableChild(fields.hide(apiKeyField))
 
         // === Section Pseudo ===
-        usernameField = TextFieldWidget(textRenderer, centerX - 150, currentY + 12, 200, 20, Text.literal("Username"))
-        usernameField.text = config.playerUsername.ifEmpty {
-            MinecraftClient.getInstance().session?.username ?: ""
-        }
-        usernameField.setMaxLength(30)
+        val username = config.playerUsername.ifEmpty { MinecraftClient.getInstance().session?.username ?: "" }
+        usernameField = fields.create(textRenderer, "Username", centerX - 150, USERNAME_Y + 12, 180, username, 30)
         addDrawableChild(usernameField)
-        currentY += 45
 
         // === Section Duree fenetre ===
-        windowDurationField = TextFieldWidget(textRenderer, centerX - 150, currentY + 12, 60, 20, Text.literal("Duration"))
-        windowDurationField.text = config.detectionWindowSeconds.toString()
-        windowDurationField.setMaxLength(5)
+        windowDurationField = fields.create(textRenderer, "Duration", centerX + 40, USERNAME_Y + 12, 60, config.detectionWindowSeconds.toString(), 5)
         addDrawableChild(windowDurationField)
-        currentY += 45
 
         // === Section Amis "damn" ===
-        damnFriendsField = TextFieldWidget(textRenderer, centerX - 150, currentY + 12, 300, 20, Text.literal("Damn Friends"))
-        damnFriendsField.text = config.damnFriends.joinToString(", ")
-        damnFriendsField.setMaxLength(200)
+        damnFriendsField = fields.create(textRenderer, "Damn Friends", centerX - 150, FRIENDS_Y + 12, 300, config.damnFriends.joinToString(", "), 200)
         addDrawableChild(damnFriendsField)
-        currentY += 55
 
         // === Bouton Activer/Desactiver ===
         enabledButton = ButtonWidget.builder(Text.literal(if (isEnabled) "ON" else "OFF")) { _ ->
             isEnabled = !isEnabled
             updateEnabledButtonText()
-        }.dimensions(centerX - 150, currentY, 145, 20).build()
+        }.dimensions(centerX - 150, TOGGLES_Y + 12, 145, 20).build()
         addDrawableChild(enabledButton)
 
         // === Bouton Mode Test ===
         testModeButton = ButtonWidget.builder(Text.literal(if (isTestMode) "ON" else "OFF")) { _ ->
             isTestMode = !isTestMode
             updateTestModeButtonText()
-        }.dimensions(centerX + 5, currentY, 145, 20).build()
+        }.dimensions(centerX + 5, TOGGLES_Y + 12, 145, 20).build()
         addDrawableChild(testModeButton)
-        currentY += 50
-
-        // === Info Mode Test ===
-        // (affiche dans render())
 
         // === Boutons bas de page ===
         val buttonY = height - 30
@@ -114,65 +97,43 @@ class AutoResponseScreen(private val parent: Screen?) : Screen(Text.literal("Agr
         val centerX = width / 2
 
         // Titre
-        context.drawCenteredTextWithShadow(textRenderer, title, centerX, 15, 0xFFFFFF)
-
-        // Labels
-        var currentY = 40
-        context.drawTextWithShadow(textRenderer, "Cle API Mistral:", centerX - 150, currentY, 0xAAAAAA)
-        currentY += 45
-
-        context.drawTextWithShadow(textRenderer, "Pseudo du joueur:", centerX - 150, currentY, 0xAAAAAA)
-        currentY += 45
-
-        context.drawTextWithShadow(textRenderer, "Fenetre de detection (secondes):", centerX - 150, currentY, 0xAAAAAA)
-        currentY += 45
-
-        context.drawTextWithShadow(textRenderer, "Amis 'damn neige' (separes par virgule):", centerX - 150, currentY, 0xAAAAAA)
-        currentY += 55
-
-        // Labels pour les boutons
-        context.drawTextWithShadow(textRenderer, "Auto-Reponse:", centerX - 150, currentY - 12, 0x888888)
-        context.drawTextWithShadow(textRenderer, "Mode test:", centerX + 5, currentY - 12, 0x888888)
-        currentY += 50
-
-        // Info mode test
-        if (isTestMode) {
-            context.drawCenteredTextWithShadow(
-                textRenderer,
-                "Mode test actif: tapez 'msg:votre message' dans le chat",
-                centerX,
-                currentY,
-                0xFFFF55
-            )
-            currentY += 12
-            context.drawCenteredTextWithShadow(
-                textRenderer,
-                "pour tester la detection sans envoyer de reponse.",
-                centerX,
-                currentY,
-                0xFFFF55
-            )
-        }
+        context.drawCenteredTextWithShadow(textRenderer, title, centerX, 12, 0xFFFFFF)
 
         // Info temps restant si fenetre active
         if (AutoResponseManager.isInDetectionWindow()) {
             val remaining = AutoResponseManager.getRemainingDetectionTime()
             context.drawCenteredTextWithShadow(
-                textRenderer,
-                "Fenetre de detection active: ${remaining}s restantes",
-                centerX,
-                height - 60,
-                0x55FF55
+                textRenderer, "Fenetre de detection active: ${remaining}s restantes", centerX, 24, 0x55FF55
             )
         }
 
-        // Statut API
-        val apiStatus = if (apiKeyField.text.isNotBlank()) {
-            Pair("API configuree", 0x55FF55)
-        } else {
-            Pair("API non configuree", 0xFF5555)
+        // Labels
+        context.drawTextWithShadow(textRenderer, "Cle API Mistral:", centerX - 150, API_KEY_Y, 0xAAAAAA)
+        context.drawTextWithShadow(textRenderer, "Pseudo du joueur:", centerX - 150, USERNAME_Y, 0xAAAAAA)
+        context.drawTextWithShadow(textRenderer, "Detection (secondes):", centerX + 40, USERNAME_Y, 0xAAAAAA)
+        context.drawTextWithShadow(textRenderer, "Amis 'damn neige' (separes par virgule):", centerX - 150, FRIENDS_Y, 0xAAAAAA)
+
+        // Labels pour les boutons
+        context.drawTextWithShadow(textRenderer, "Auto-Reponse:", centerX - 150, TOGGLES_Y, 0x888888)
+        context.drawTextWithShadow(textRenderer, "Mode test:", centerX + 5, TOGGLES_Y, 0x888888)
+
+        // Info mode test
+        if (isTestMode) {
+            context.drawCenteredTextWithShadow(
+                textRenderer, "Mode test: tapez 'msg:votre message' dans le chat.", centerX, TOGGLES_Y + 35, 0xFFFF55
+            )
+            context.drawCenteredTextWithShadow(
+                textRenderer, "La reponse est vraiment envoyee sur le serveur.", centerX, TOGGLES_Y + 45, 0xFFFF55
+            )
         }
-        context.drawCenteredTextWithShadow(textRenderer, apiStatus.first, centerX, height - 48, apiStatus.second)
+
+        // Statut API, a droite de son label
+        val (apiStatus, apiColor) = when {
+            apiKeyField.text.isNotBlank() -> "API configuree" to 0x55FF55
+            hasEnvironmentKey -> "API configuree (MISTRAL_API_KEY)" to 0x55FF55
+            else -> "API non configuree" to 0xFF5555
+        }
+        context.drawTextWithShadow(textRenderer, apiStatus, centerX + 150 - textRenderer.getWidth(apiStatus), API_KEY_Y, apiColor)
 
         super.render(context, mouseX, mouseY, delta)
     }
@@ -182,7 +143,9 @@ class AutoResponseScreen(private val parent: Screen?) : Screen(Text.literal("Agr
 
         config.mistralApiKey = apiKeyField.text.trim()
         config.playerUsername = usernameField.text.trim()
-        config.detectionWindowSeconds = windowDurationField.text.toIntOrNull() ?: 120
+        config.detectionWindowSeconds = windowDurationField.text.trim().toIntOrNull()
+            ?.coerceIn(0, AutoResponseConfig.MAX_DETECTION_WINDOW_SECONDS)
+            ?: AutoResponseConfig.DEFAULT_DETECTION_WINDOW_SECONDS
         config.enabled = isEnabled
 
         // Parser les amis damn
@@ -205,4 +168,12 @@ class AutoResponseScreen(private val parent: Screen?) : Screen(Text.literal("Agr
     }
 
     override fun shouldPause(): Boolean = false
+
+    companion object {
+        // Position des lignes: tout tient dans la plus petite fenetre (240 de haut)
+        private const val API_KEY_Y = 36
+        private const val USERNAME_Y = 76
+        private const val FRIENDS_Y = 116
+        private const val TOGGLES_Y = 156
+    }
 }
