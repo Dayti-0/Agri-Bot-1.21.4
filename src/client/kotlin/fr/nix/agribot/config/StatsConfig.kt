@@ -97,37 +97,25 @@ data class StatsConfig(
             val file = getConfigFile()
 
             if (file.exists()) {
-                try {
-                    val json = file.readText()
-                    val loadedConfig = gson.fromJson(json, StatsConfig::class.java)
-
-                    if (loadedConfig != null) {
-                        instance = loadedConfig
-                        logger.info("Statistiques chargees depuis ${file.absolutePath}")
-                        createBackup()
-                    } else {
-                        logger.warn("Statistiques invalides, tentative de restauration")
-                        val restored = restoreFromBackup()
-                        if (restored != null) {
-                            instance = restored
-                            instance!!.save()
-                        } else {
-                            logger.warn("Restauration impossible, utilisation des valeurs par defaut")
-                            instance = StatsConfig()
-                            instance!!.save()
-                        }
-                    }
+                val loadedConfig = try {
+                    gson.fromJson(file.readText(), StatsConfig::class.java)
                 } catch (e: Exception) {
                     logger.error("Erreur lors du chargement des statistiques: ${e.message}")
-                    val restored = restoreFromBackup()
-                    if (restored != null) {
-                        instance = restored
-                        instance!!.save()
-                    } else {
-                        logger.warn("Utilisation des valeurs par defaut")
-                        instance = StatsConfig()
-                        instance!!.save()
+                    null
+                }
+
+                if (loadedConfig != null) {
+                    instance = loadedConfig
+                    logger.info("Statistiques chargees depuis ${file.absolutePath}")
+                    createBackup()
+                } else {
+                    logger.warn("Statistiques illisibles, tentative de restauration")
+                    val restored = restoreFromBackup() ?: StatsConfig().also {
+                        logger.warn("Restauration impossible, statistiques remises a zero")
                     }
+                    instance = restored
+                    // Pas de backup ici: il remplacerait le bon backup par le fichier illisible
+                    restored.save(backup = false)
                 }
             } else {
                 logger.info("Aucune statistique trouvee, creation des valeurs par defaut")
@@ -148,54 +136,21 @@ data class StatsConfig(
 
     /**
      * Sauvegarde les statistiques dans le fichier.
+     * @param backup Copier d'abord le fichier actuel dans agribot_stats.json.backup
      */
-    fun save() {
+    fun save(backup: Boolean = true) {
         try {
             val file = getConfigFile()
-            file.parentFile?.mkdirs()
 
-            if (file.exists()) {
-                Companion.createBackup()
+            if (backup && file.exists()) {
+                createBackup()
             }
 
-            file.writeText(gson.toJson(this))
-            logger.info("Statistiques sauvegardees dans ${file.absolutePath}")
+            JsonFiles.write(file, gson.toJson(this))
+            logger.debug("Statistiques sauvegardees dans ${file.absolutePath}")
         } catch (e: Exception) {
             logger.error("Erreur lors de la sauvegarde des statistiques: ${e.message}")
         }
-    }
-
-    /**
-     * Enregistre une session complete (toutes les stations traitees).
-     *
-     * @param plantName Nom de la plante cultivee
-     * @param stationCount Nombre de stations traitees dans cette session
-     */
-    fun recordSession(plantName: String, stationCount: Int) {
-        val economics = PlantEconomics.get(plantName) ?: return
-
-        // Calculer les gains pour cette session
-        val sessionRevenue = economics.revenue * stationCount
-        val sessionCost = economics.cost * stationCount
-        val sessionProfit = sessionRevenue - sessionCost
-
-        // Mettre a jour les totaux
-        totalSessions++
-        totalStationsCompleted += stationCount
-        totalRevenue += sessionRevenue
-        totalCost += sessionCost
-        totalProfit += sessionProfit
-
-        // Mettre a jour les stats par plante
-        val plantStat = plantStats.getOrPut(plantName) { PlantStats() }
-        plantStat.sessions++
-        plantStat.stations += stationCount
-        plantStat.revenue += sessionRevenue
-        plantStat.cost += sessionCost
-        plantStat.profit += sessionProfit
-
-        logger.info("Session enregistree: $plantName x$stationCount stations - Revenu: $sessionRevenue, Profit: $sessionProfit")
-        save()
     }
 
     /**
@@ -225,6 +180,7 @@ data class StatsConfig(
         plantStat.profit += stationProfit
 
         logger.debug("Station enregistree: $plantName - Revenu: $stationRevenue, Profit: $stationProfit")
+        save()  // Une coupure en pleine session ne doit pas perdre les stations deja faites
     }
 
     /**
@@ -270,6 +226,7 @@ data class StatsConfig(
      * Formate un nombre entier avec separateurs de milliers.
      */
     fun formatNumber(value: Int): String {
-        return String.format("%,d", value).replace(",", " ")
+        // Locale fixe: en francais, "%,d" utilise une espace speciale que le jeu affiche mal
+        return String.format(java.util.Locale.US, "%,d", value).replace(",", " ")
     }
 }
