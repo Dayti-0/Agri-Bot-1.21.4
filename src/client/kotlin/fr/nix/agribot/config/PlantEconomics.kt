@@ -1,5 +1,7 @@
 package fr.nix.agribot.config
 
+import fr.nix.agribot.util.TextUtils
+
 /**
  * Donnees economiques d'une plante.
  *
@@ -64,8 +66,8 @@ object PlantEconomics {
         plants[name]?.let { return it }
 
         // Recherche insensible aux accents
-        val normalizedName = normalizeString(name)
-        return plants.entries.find { normalizeString(it.key) == normalizedName }?.value
+        val normalizedName = TextUtils.normalize(name)
+        return plants.entries.find { TextUtils.normalize(it.key) == normalizedName }?.value
     }
 
     /**
@@ -81,25 +83,21 @@ object PlantEconomics {
     }
 
     /**
-     * Normalise une chaine en retirant les accents.
+     * Profit net par heure de croissance pour une station, avec le boost applique.
+     * @return Profit par heure, ou null si la plante est inconnue
      */
-    private fun normalizeString(str: String): String {
-        return str.lowercase()
-            .replace("é", "e")
-            .replace("è", "e")
-            .replace("ê", "e")
-            .replace("ë", "e")
-            .replace("à", "a")
-            .replace("â", "a")
-            .replace("ä", "a")
-            .replace("ù", "u")
-            .replace("û", "u")
-            .replace("ü", "u")
-            .replace("ô", "o")
-            .replace("ö", "o")
-            .replace("î", "i")
-            .replace("ï", "i")
-            .replace("ç", "c")
-            .replace("'", "'")
+    fun getProfitPerHour(name: String, boost: Float): Double? {
+        val economics = get(name) ?: return null
+        val growthMinutes = Plants.get(name)?.tempsTotalCroissance(boost) ?: return null
+        return if (growthMinutes > 0) economics.profit * 60.0 / growthMinutes else null
+    }
+
+    /**
+     * Retourne toutes les plantes avec leur profit par heure, de la plus rentable a la moins rentable.
+     */
+    fun getAllSortedByProfitPerHour(boost: Float): List<Pair<String, Double>> {
+        return plants.keys
+            .mapNotNull { name -> getProfitPerHour(name, boost)?.let { name to it } }
+            .sortedByDescending { it.second }
     }
 }
