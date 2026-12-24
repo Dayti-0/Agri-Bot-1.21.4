@@ -1,0 +1,22 @@
+{
+	"schemaVersion": 1,
+	"id": "agribot-gametest",
+	"version": "1.0.0",
+	"name": "Agri Bot - tests en jeu",
+	"environment": "*",
+	"entrypoints": {
+		"fabric-client-gametest": [
+			{
+				"value": "fr.nix.agribot.gametest.EcransGameTest",
+				"adapter": "kotlin"
+			},
+			{
+				"value": "fr.nix.agribot.gametest.JeuGameTest",
+				"adapter": "kotlin"
+			}
+		]
+	},
+	"depends": {
+		"agribot": "*"
+	}
+}
