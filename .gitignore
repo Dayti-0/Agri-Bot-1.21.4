@@ -1,0 +1,14 @@
+# Gradle et sorties de compilation
+.gradle/
+.kotlin/
+build/
+out/
+
+# Dossiers de jeu crees par Gradle
+run/
+
+# Editeurs
+.idea/
+*.iml
+.vscode/
+.DS_Store
