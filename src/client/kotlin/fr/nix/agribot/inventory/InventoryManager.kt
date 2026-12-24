@@ -1,10 +1,14 @@
 package fr.nix.agribot.inventory
 
+import fr.nix.agribot.bucket.BucketStack
 import fr.nix.agribot.config.AgriConfig
 import net.minecraft.client.MinecraftClient
+import net.minecraft.client.gui.screen.ingame.HandledScreen
 import net.minecraft.item.Item
+import net.minecraft.item.ItemStack
 import net.minecraft.item.Items
 import net.minecraft.screen.GenericContainerScreenHandler
+import net.minecraft.screen.ScreenHandler
 import org.slf4j.LoggerFactory
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
@@ -16,15 +20,6 @@ data class BucketSlotInfo(
     val slotIndex: Int,
     val count: Int,
     val isFull: Boolean  // true = seaux d'eau, false = seaux vides
-)
-
-/**
- * Donnees d'un stack de seaux dans le menu coffre.
- */
-data class BucketStackInfo(
-    val slotIndex: Int,
-    val count: Int,
-    val chestSize: Int  // Taille du coffre pour calculer les autres slots
 )
 
 /**
@@ -364,29 +359,80 @@ object InventoryManager {
      * Utile pour detecter les fruits a recolter dans une station.
      * @return Index du slot dans le menu, ou -1 si aucun melon trouve
      */
-    fun findMelonSlotInMenu(): Int {
-        val screen = client.currentScreen
-        if (screen !is net.minecraft.client.gui.screen.ingame.HandledScreen<*>) {
-            logger.warn("Aucun menu ouvert pour chercher le melon")
-            return -1
-        }
+    fun findMelonSlotInMenu(): Int = findItemSlotInMenu(Items.MELON, "bloc de melon")
 
-        val handler = screen.screenHandler ?: return -1
+    // ==================== LECTURE DU MENU OUVERT ====================
 
-        // Parcourir tous les slots du menu
-        for (i in 0 until handler.slots.size) {
-            val slot = handler.slots[i]
-            val stack = slot.stack
+    /**
+     * Lit le menu ouvert sur le thread du jeu et retourne le resultat.
+     * Thread-safe: peut etre appele depuis n'importe quel thread.
+     * @param what Ce qui est cherche (pour les logs)
+     * @param default Valeur retournee si aucun menu n'est ouvert ou en cas d'erreur
+     */
+    private fun <T> readOpenMenu(what: String, default: T, read: (ScreenHandler) -> T): T {
+        val future = CompletableFuture<T>()
 
-            // Verifier si c'est un bloc de melon
-            if (!stack.isEmpty && stack.item == Items.MELON) {
-                logger.debug("Bloc de melon trouve dans le slot $i du menu")
-                return i
+        client.execute {
+            val handler = (client.currentScreen as? HandledScreen<*>)?.screenHandler
+            try {
+                future.complete(if (handler == null) default else read(handler))
+            } catch (e: Exception) {
+                future.completeExceptionally(e)
             }
         }
 
-        logger.warn("Aucun bloc de melon trouve dans le menu")
-        return -1
+        return try {
+            future.get(5, TimeUnit.SECONDS)
+        } catch (e: Exception) {
+            logger.error("Erreur lors de la lecture du menu ($what): ${e.message}")
+            default
+        }
+    }
+
+    /**
+     * Cherche le premier slot du menu ouvert qui correspond au test.
+     * @param slots Slots a parcourir, dans l'ordre
+     * @return Index du slot dans le menu, ou -1 si aucun trouve
+     */
+    private fun findSlotInMenu(what: String, slots: (ScreenHandler) -> Iterable<Int>, matches: (ItemStack) -> Boolean): Int {
+        return readOpenMenu(what, -1) { handler ->
+            slots(handler).firstOrNull { matches(handler.slots[it].stack) } ?: -1
+        }
+    }
+
+    /** Cherche un item dans tous les slots du menu ouvert, -1 si absent */
+    private fun findItemSlotInMenu(item: Item, what: String): Int {
+        val slot = findSlotInMenu(what, { it.slots.indices }) { it.item == item }
+        logger.debug("Recherche $what dans le menu: slot $slot")
+        return slot
+    }
+
+    /** Taille du coffre dans le menu: 27 (simple) ou 54 (double) */
+    private fun chestSize(handler: ScreenHandler): Int =
+        if (handler is GenericContainerScreenHandler) handler.rows * 9 else 27
+
+    /** Slots du coffre (sans l'inventaire du joueur) */
+    private fun chestSlots(handler: ScreenHandler): List<Int> =
+        (0 until minOf(chestSize(handler), handler.slots.size)).toList()
+
+    /** Slots du joueur dans le menu du coffre: inventaire principal (27 slots) puis hotbar (9 slots) */
+    private fun playerSlots(handler: ScreenHandler): List<Int> =
+        (chestSize(handler) until handler.slots.size).toList()
+
+    /** Slots de la hotbar dans le menu du coffre */
+    private fun hotbarSlots(handler: ScreenHandler): List<Int> = playerSlots(handler).drop(27).take(9)
+
+    private fun isBucket(stack: ItemStack): Boolean =
+        stack.item == Items.WATER_BUCKET || stack.item == Items.BUCKET
+
+    /**
+     * Trouve toutes les piles de seaux de l'inventaire du joueur quand le coffre est ouvert.
+     * Thread-safe: peut etre appele depuis n'importe quel thread.
+     */
+    fun findBucketStacksInChestMenu(): List<BucketStack> = readOpenMenu("seaux de l'inventaire", emptyList()) { handler ->
+        playerSlots(handler)
+            .filter { isBucket(handler.slots[it].stack) }
+            .map { BucketStack(it, handler.slots[it].stack.count) }
     }
 
     /**
@@ -394,148 +440,22 @@ object InventoryManager {
      * Thread-safe: peut etre appele depuis n'importe quel thread.
      * @return Index du premier slot vide, ou -1 si aucun slot vide
      */
-    fun findEmptySlotInChest(): Int {
-        val future = CompletableFuture<Int>()
-
-        client.execute {
-            val screen = client.currentScreen
-            if (screen !is net.minecraft.client.gui.screen.ingame.HandledScreen<*>) {
-                logger.warn("Aucun menu ouvert pour chercher un slot vide")
-                future.complete(-1)
-                return@execute
-            }
-
-            val handler = screen.screenHandler
-            if (handler == null) {
-                future.complete(-1)
-                return@execute
-            }
-
-            val chestSize = when (handler) {
-                is GenericContainerScreenHandler -> handler.rows * 9
-                else -> 27
-            }
-
-            // Parcourir les slots du coffre pour trouver un slot vide
-            for (i in 0 until chestSize) {
-                val slot = handler.slots[i]
-                if (slot.stack.isEmpty) {
-                    logger.debug("Slot vide trouve dans le coffre: $i")
-                    future.complete(i)
-                    return@execute
-                }
-            }
-
-            logger.warn("Aucun slot vide dans le coffre")
-            future.complete(-1)
-        }
-
-        return try {
-            future.get(5, TimeUnit.SECONDS)
-        } catch (e: Exception) {
-            logger.error("Erreur lors de la recherche d'un slot vide: ${e.message}")
-            -1
-        }
-    }
+    fun findEmptySlotInChest(): Int = findSlotInMenu("slot vide dans le coffre", ::chestSlots) { it.isEmpty }
 
     /**
      * Trouve le premier stack de seaux dans l'inventaire joueur quand le coffre est ouvert.
      * Retourne les informations sur le slot, le nombre de seaux, et la taille du coffre.
      * Thread-safe: peut etre appele depuis n'importe quel thread.
-     * @return BucketStackInfo ou null si aucun seau trouve
+     * @return La pile (slot et quantite) ou null si aucun seau trouve
      */
-    fun findBucketStackInChestMenu(): BucketStackInfo? {
-        val future = CompletableFuture<BucketStackInfo?>()
-
-        client.execute {
-            val screen = client.currentScreen
-            if (screen !is net.minecraft.client.gui.screen.ingame.HandledScreen<*>) {
-                logger.warn("Aucun menu ouvert pour chercher les seaux")
-                future.complete(null)
-                return@execute
-            }
-
-            val handler = screen.screenHandler
-            if (handler == null) {
-                future.complete(null)
-                return@execute
-            }
-
-            val chestSize = when (handler) {
-                is GenericContainerScreenHandler -> handler.rows * 9
-                else -> 27
-            }
-
-            // Parcourir les slots de l'inventaire du joueur dans le menu
-            for (i in chestSize until handler.slots.size) {
-                val slot = handler.slots[i]
-                val stack = slot.stack
-
-                if (!stack.isEmpty && (stack.item == Items.WATER_BUCKET || stack.item == Items.BUCKET)) {
-                    logger.info("Stack de ${stack.count} seaux trouve dans le slot $i")
-                    future.complete(BucketStackInfo(i, stack.count, chestSize))
-                    return@execute
-                }
-            }
-
-            future.complete(null)
-        }
-
-        return try {
-            future.get(5, TimeUnit.SECONDS)
-        } catch (e: Exception) {
-            logger.error("Erreur lors de la recherche du stack de seaux: ${e.message}")
-            null
-        }
-    }
+    fun findBucketStackInChestMenu(): BucketStack? = findBucketStacksInChestMenu().firstOrNull()
 
     /**
      * Compte le nombre total de seaux dans l'inventaire du joueur quand le coffre est ouvert.
      * Thread-safe: peut etre appele depuis n'importe quel thread.
      * @return Nombre total de seaux (pleins + vides) dans l'inventaire joueur
      */
-    fun countBucketsInPlayerInventoryInChestMenu(): Int {
-        val future = CompletableFuture<Int>()
-
-        client.execute {
-            val screen = client.currentScreen
-            if (screen !is net.minecraft.client.gui.screen.ingame.HandledScreen<*>) {
-                future.complete(0)
-                return@execute
-            }
-
-            val handler = screen.screenHandler
-            if (handler == null) {
-                future.complete(0)
-                return@execute
-            }
-
-            val chestSize = when (handler) {
-                is GenericContainerScreenHandler -> handler.rows * 9
-                else -> 27
-            }
-
-            var count = 0
-            // Parcourir les slots de l'inventaire du joueur dans le menu
-            for (i in chestSize until handler.slots.size) {
-                val slot = handler.slots[i]
-                val stack = slot.stack
-
-                if (!stack.isEmpty && (stack.item == Items.WATER_BUCKET || stack.item == Items.BUCKET)) {
-                    count += stack.count
-                }
-            }
-
-            future.complete(count)
-        }
-
-        return try {
-            future.get(5, TimeUnit.SECONDS)
-        } catch (e: Exception) {
-            logger.error("Erreur lors du comptage des seaux: ${e.message}")
-            0
-        }
-    }
+    fun countBucketsInPlayerInventoryInChestMenu(): Int = findBucketStacksInChestMenu().sumOf { it.count }
 
     /**
      * Trouve tous les slots contenant des seaux (pleins ou vides) dans le menu du coffre ouvert.
@@ -543,105 +463,15 @@ object InventoryManager {
      * Thread-safe: peut etre appele depuis n'importe quel thread.
      * @return Liste des index de slots contenant des seaux dans le menu
      */
-    fun findBucketSlotsInChestMenu(): List<Int> {
-        val future = CompletableFuture<List<Int>>()
-
-        client.execute {
-            val screen = client.currentScreen
-            if (screen !is net.minecraft.client.gui.screen.ingame.HandledScreen<*>) {
-                logger.warn("Aucun menu ouvert pour chercher les seaux")
-                future.complete(emptyList())
-                return@execute
-            }
-
-            val handler = screen.screenHandler
-            if (handler == null) {
-                future.complete(emptyList())
-                return@execute
-            }
-
-            val result = mutableListOf<Int>()
-
-            // Determiner ou commence l'inventaire du joueur dans le menu
-            // Pour un coffre simple (27 slots): inventaire joueur = slots 27-62
-            // Pour un grand coffre (54 slots): inventaire joueur = slots 54-89
-            val chestSize = when (handler) {
-                is GenericContainerScreenHandler -> handler.rows * 9
-                else -> 27  // Par defaut, coffre simple
-            }
-
-            // Parcourir les slots de l'inventaire du joueur dans le menu
-            for (i in chestSize until handler.slots.size) {
-                val slot = handler.slots[i]
-                val stack = slot.stack
-
-                if (!stack.isEmpty && (stack.item == Items.WATER_BUCKET || stack.item == Items.BUCKET)) {
-                    result.add(i)
-                    logger.debug("Seau trouve dans le slot $i du menu")
-                }
-            }
-
-            future.complete(result)
-        }
-
-        return try {
-            future.get(5, TimeUnit.SECONDS)
-        } catch (e: Exception) {
-            logger.error("Erreur lors de la recherche des seaux: ${e.message}")
-            emptyList()
-        }
-    }
+    fun findBucketSlotsInChestMenu(): List<Int> = findBucketStacksInChestMenu().map { it.slotIndex }
 
     /**
      * Trouve tous les slots contenant des seaux dans le coffre (pas l'inventaire joueur).
      * Thread-safe: peut etre appele depuis n'importe quel thread.
      * @return Liste des index de slots contenant des seaux dans le coffre
      */
-    fun findBucketSlotsInChest(): List<Int> {
-        val future = CompletableFuture<List<Int>>()
-
-        client.execute {
-            val screen = client.currentScreen
-            if (screen !is net.minecraft.client.gui.screen.ingame.HandledScreen<*>) {
-                logger.warn("Aucun menu ouvert pour chercher les seaux dans le coffre")
-                future.complete(emptyList())
-                return@execute
-            }
-
-            val handler = screen.screenHandler
-            if (handler == null) {
-                future.complete(emptyList())
-                return@execute
-            }
-
-            val result = mutableListOf<Int>()
-
-            // Determiner la taille du coffre
-            val chestSize = when (handler) {
-                is GenericContainerScreenHandler -> handler.rows * 9
-                else -> 27  // Par defaut, coffre simple
-            }
-
-            // Parcourir les slots du coffre uniquement
-            for (i in 0 until chestSize) {
-                val slot = handler.slots[i]
-                val stack = slot.stack
-
-                if (!stack.isEmpty && (stack.item == Items.WATER_BUCKET || stack.item == Items.BUCKET)) {
-                    result.add(i)
-                    logger.debug("Seau trouve dans le coffre slot $i")
-                }
-            }
-
-            future.complete(result)
-        }
-
-        return try {
-            future.get(5, TimeUnit.SECONDS)
-        } catch (e: Exception) {
-            logger.error("Erreur lors de la recherche des seaux dans le coffre: ${e.message}")
-            emptyList()
-        }
+    fun findBucketSlotsInChest(): List<Int> = readOpenMenu("seaux du coffre", emptyList()) { handler ->
+        chestSlots(handler).filter { isBucket(handler.slots[it].stack) }
     }
 
     /**
@@ -649,30 +479,7 @@ object InventoryManager {
      * Si les barreaux de fer sont presents sans melon, cela indique qu'il n'y a pas de pousse.
      * @return Index du slot dans le menu, ou -1 si aucun barreau de fer trouve
      */
-    fun findIronBarsSlotInMenu(): Int {
-        val screen = client.currentScreen
-        if (screen !is net.minecraft.client.gui.screen.ingame.HandledScreen<*>) {
-            logger.warn("Aucun menu ouvert pour chercher les barreaux de fer")
-            return -1
-        }
-
-        val handler = screen.screenHandler ?: return -1
-
-        // Parcourir tous les slots du menu
-        for (i in 0 until handler.slots.size) {
-            val slot = handler.slots[i]
-            val stack = slot.stack
-
-            // Verifier si c'est des barreaux de fer
-            if (!stack.isEmpty && stack.item == Items.IRON_BARS) {
-                logger.debug("Barreaux de fer trouves dans le slot $i du menu")
-                return i
-            }
-        }
-
-        logger.debug("Aucun barreau de fer trouve dans le menu")
-        return -1
-    }
+    fun findIronBarsSlotInMenu(): Int = findItemSlotInMenu(Items.IRON_BARS, "barreaux de fer")
 
     // ==================== METHODES POUR LA CONNEXION AUTOMATIQUE ====================
 
@@ -722,163 +529,29 @@ object InventoryManager {
      * Utilise pour detecter l'option de connexion au serveur de jeu.
      * @return Index du slot dans le menu, ou -1 si aucune hache trouvee
      */
-    fun findNetheriteAxeSlotInMenu(): Int {
-        val screen = client.currentScreen
-        if (screen !is net.minecraft.client.gui.screen.ingame.HandledScreen<*>) {
-            logger.warn("Aucun menu ouvert pour chercher la hache en netherite")
-            return -1
-        }
-
-        val handler = screen.screenHandler ?: return -1
-
-        // Parcourir tous les slots du menu
-        for (i in 0 until handler.slots.size) {
-            val slot = handler.slots[i]
-            val stack = slot.stack
-
-            // Verifier si c'est une hache en netherite
-            if (!stack.isEmpty && stack.item == Items.NETHERITE_AXE) {
-                logger.debug("Hache en netherite trouvee dans le slot $i du menu")
-                return i
-            }
-        }
-
-        logger.debug("Aucune hache en netherite trouvee dans le menu")
-        return -1
-    }
+    fun findNetheriteAxeSlotInMenu(): Int = findItemSlotInMenu(Items.NETHERITE_AXE, "hache en netherite")
 
     /**
      * Trouve le premier slot contenant des seaux dans le coffre.
      * Thread-safe: peut etre appele depuis n'importe quel thread.
      * @return Index du premier slot avec des seaux, ou -1 si aucun trouve
      */
-    fun findFirstBucketSlotInChest(): Int {
-        val future = CompletableFuture<Int>()
-
-        client.execute {
-            val screen = client.currentScreen
-            if (screen !is net.minecraft.client.gui.screen.ingame.HandledScreen<*>) {
-                future.complete(-1)
-                return@execute
-            }
-
-            val handler = screen.screenHandler
-            if (handler == null) {
-                future.complete(-1)
-                return@execute
-            }
-
-            val chestSize = when (handler) {
-                is GenericContainerScreenHandler -> handler.rows * 9
-                else -> 27
-            }
-
-            // Parcourir les slots du coffre uniquement
-            for (i in 0 until chestSize) {
-                val slot = handler.slots[i]
-                val stack = slot.stack
-
-                if (!stack.isEmpty && (stack.item == Items.WATER_BUCKET || stack.item == Items.BUCKET)) {
-                    logger.debug("Premier seau trouve dans le coffre slot $i")
-                    future.complete(i)
-                    return@execute
-                }
-            }
-
-            future.complete(-1)
-        }
-
-        return try {
-            future.get(5, TimeUnit.SECONDS)
-        } catch (e: Exception) {
-            logger.error("Erreur lors de la recherche du premier seau: ${e.message}")
-            -1
-        }
-    }
+    fun findFirstBucketSlotInChest(): Int = findSlotInMenu("premier seau du coffre", ::chestSlots, ::isBucket)
 
     /**
      * Verifie si le curseur (items tenus par la souris) est vide.
      * Thread-safe: peut etre appele depuis n'importe quel thread.
      * @return true si le curseur est vide, false sinon
      */
-    fun isCursorEmpty(): Boolean {
-        val future = CompletableFuture<Boolean>()
-
-        client.execute {
-            val screen = client.currentScreen
-            if (screen !is net.minecraft.client.gui.screen.ingame.HandledScreen<*>) {
-                future.complete(true)
-                return@execute
-            }
-
-            val handler = screen.screenHandler
-            if (handler == null) {
-                future.complete(true)
-                return@execute
-            }
-
-            val cursorStack = handler.cursorStack
-            val isEmpty = cursorStack.isEmpty
-            if (!isEmpty) {
-                logger.debug("Curseur non vide: ${cursorStack.item} x${cursorStack.count}")
-            }
-            future.complete(isEmpty)
-        }
-
-        return try {
-            future.get(5, TimeUnit.SECONDS)
-        } catch (e: Exception) {
-            logger.error("Erreur lors de la verification du curseur: ${e.message}")
-            true
-        }
-    }
+    fun isCursorEmpty(): Boolean = readOpenMenu("curseur", true) { it.cursorStack.isEmpty }
 
     /**
      * Trouve un slot vide dans l'inventaire du joueur quand un coffre est ouvert.
      * Thread-safe: peut etre appele depuis n'importe quel thread.
      * @return Index du slot vide dans le menu, ou -1 si aucun trouve
      */
-    fun findEmptySlotInPlayerInventory(): Int {
-        val future = CompletableFuture<Int>()
-
-        client.execute {
-            val screen = client.currentScreen
-            if (screen !is net.minecraft.client.gui.screen.ingame.HandledScreen<*>) {
-                future.complete(-1)
-                return@execute
-            }
-
-            val handler = screen.screenHandler
-            if (handler == null) {
-                future.complete(-1)
-                return@execute
-            }
-
-            val chestSize = when (handler) {
-                is GenericContainerScreenHandler -> handler.rows * 9
-                else -> 27
-            }
-
-            // Parcourir les slots de l'inventaire du joueur dans le menu
-            for (i in chestSize until handler.slots.size) {
-                val slot = handler.slots[i]
-                if (slot.stack.isEmpty) {
-                    logger.debug("Slot vide trouve dans l'inventaire joueur: $i")
-                    future.complete(i)
-                    return@execute
-                }
-            }
-
-            future.complete(-1)
-        }
-
-        return try {
-            future.get(5, TimeUnit.SECONDS)
-        } catch (e: Exception) {
-            logger.error("Erreur lors de la recherche d'un slot vide: ${e.message}")
-            -1
-        }
-    }
+    fun findEmptySlotInPlayerInventory(): Int =
+        findSlotInMenu("slot vide de l'inventaire", ::playerSlots) { it.isEmpty }
 
     /**
      * Trouve un slot dans la HOTBAR pour y deposer des seaux.
@@ -889,67 +562,12 @@ object InventoryManager {
      * @return Index du slot dans le menu, ou -1 si hotbar pleine
      */
     fun findBucketSlotWithSpaceInPlayerInventory(): Int {
-        val future = CompletableFuture<Int>()
+        val stackable = findSlotInMenu("pile de seaux de la hotbar", ::hotbarSlots) { isBucket(it) && it.count < 16 }
+        if (stackable >= 0) return stackable
 
-        client.execute {
-            val screen = client.currentScreen
-            if (screen !is net.minecraft.client.gui.screen.ingame.HandledScreen<*>) {
-                future.complete(-1)
-                return@execute
-            }
-
-            val handler = screen.screenHandler
-            if (handler == null) {
-                future.complete(-1)
-                return@execute
-            }
-
-            val chestSize = when (handler) {
-                is GenericContainerScreenHandler -> handler.rows * 9
-                else -> 27
-            }
-
-            // Hotbar dans le menu coffre: chestSize+27 to chestSize+35
-            val hotbarStart = chestSize + 27
-            val hotbarEnd = chestSize + 35
-
-            // 1) Chercher un slot avec seaux dans la HOTBAR (pour empiler)
-            for (i in hotbarStart..hotbarEnd) {
-                if (i < handler.slots.size) {
-                    val slot = handler.slots[i]
-                    val stack = slot.stack
-                    if (!stack.isEmpty &&
-                        (stack.item == Items.WATER_BUCKET || stack.item == Items.BUCKET) &&
-                        stack.count < 16) {
-                        logger.debug("Slot avec seaux (${stack.count}/16) trouve dans hotbar: $i")
-                        future.complete(i)
-                        return@execute
-                    }
-                }
-            }
-
-            // 2) Chercher un slot vide dans la HOTBAR
-            for (i in hotbarStart..hotbarEnd) {
-                if (i < handler.slots.size) {
-                    val slot = handler.slots[i]
-                    if (slot.stack.isEmpty) {
-                        logger.debug("Slot vide trouve dans hotbar: $i")
-                        future.complete(i)
-                        return@execute
-                    }
-                }
-            }
-
-            logger.warn("Hotbar pleine - impossible de deposer les seaux")
-            future.complete(-1)
-        }
-
-        return try {
-            future.get(5, TimeUnit.SECONDS)
-        } catch (e: Exception) {
-            logger.error("Erreur lors de la recherche d'un slot pour seaux: ${e.message}")
-            -1
-        }
+        val empty = findSlotInMenu("slot vide de la hotbar", ::hotbarSlots) { it.isEmpty }
+        if (empty < 0) logger.warn("Hotbar pleine - impossible de deposer les seaux")
+        return empty
     }
 
     /**
@@ -1047,53 +665,11 @@ object InventoryManager {
      * @return Index du premier slot avec des graines, ou -1 si aucune trouvee
      */
     fun findSeedsSlotInChest(seedType: String): Int {
-        val future = CompletableFuture<Int>()
-        val targetItem = seedTypeToItem[seedType]
-
-        if (targetItem == null) {
+        val targetItem = seedTypeToItem[seedType] ?: run {
             logger.warn("Type de graine inconnu: $seedType")
             return -1
         }
-
-        client.execute {
-            val screen = client.currentScreen
-            if (screen !is net.minecraft.client.gui.screen.ingame.HandledScreen<*>) {
-                future.complete(-1)
-                return@execute
-            }
-
-            val handler = screen.screenHandler
-            if (handler == null) {
-                future.complete(-1)
-                return@execute
-            }
-
-            val chestSize = when (handler) {
-                is GenericContainerScreenHandler -> handler.rows * 9
-                else -> 27
-            }
-
-            // Parcourir les slots du coffre uniquement
-            for (i in 0 until chestSize) {
-                val slot = handler.slots[i]
-                val stack = slot.stack
-
-                if (!stack.isEmpty && stack.item == targetItem) {
-                    logger.debug("Graines ($seedType) trouvees dans le coffre slot $i (${stack.count})")
-                    future.complete(i)
-                    return@execute
-                }
-            }
-
-            future.complete(-1)
-        }
-
-        return try {
-            future.get(5, TimeUnit.SECONDS)
-        } catch (e: Exception) {
-            logger.error("Erreur lors de la recherche de graines: ${e.message}")
-            -1
-        }
+        return findSlotInMenu("graines du coffre", ::chestSlots) { it.item == targetItem }
     }
 
     /**
@@ -1103,52 +679,9 @@ object InventoryManager {
      * @return Index du dernier slot vide dans la hotbar (menu coffre), ou -1 si hotbar pleine
      */
     fun findLastEmptySlotInHotbarForSeeds(): Int {
-        val future = CompletableFuture<Int>()
-
-        client.execute {
-            val screen = client.currentScreen
-            if (screen !is net.minecraft.client.gui.screen.ingame.HandledScreen<*>) {
-                future.complete(-1)
-                return@execute
-            }
-
-            val handler = screen.screenHandler
-            if (handler == null) {
-                future.complete(-1)
-                return@execute
-            }
-
-            val chestSize = when (handler) {
-                is GenericContainerScreenHandler -> handler.rows * 9
-                else -> 27
-            }
-
-            // Hotbar dans le menu coffre: chestSize+27 to chestSize+35
-            val hotbarStart = chestSize + 27
-            val hotbarEnd = chestSize + 35
-
-            // Chercher le dernier slot vide (en partant de la fin)
-            for (i in hotbarEnd downTo hotbarStart) {
-                if (i < handler.slots.size) {
-                    val slot = handler.slots[i]
-                    if (slot.stack.isEmpty) {
-                        logger.debug("Dernier slot vide trouve dans hotbar: $i")
-                        future.complete(i)
-                        return@execute
-                    }
-                }
-            }
-
-            logger.warn("Hotbar pleine - impossible de placer des graines")
-            future.complete(-1)
-        }
-
-        return try {
-            future.get(5, TimeUnit.SECONDS)
-        } catch (e: Exception) {
-            logger.error("Erreur lors de la recherche d'un slot hotbar: ${e.message}")
-            -1
-        }
+        val slot = findSlotInMenu("dernier slot vide de la hotbar", { hotbarSlots(it).reversed() }) { it.isEmpty }
+        if (slot < 0) logger.warn("Hotbar pleine - impossible de placer des graines")
+        return slot
     }
 
     /**
@@ -1157,52 +690,9 @@ object InventoryManager {
      * @return Index du slot vide dans l'inventaire (menu coffre), ou -1 si inventaire plein
      */
     fun findEmptySlotInMainInventoryForSeeds(): Int {
-        val future = CompletableFuture<Int>()
-
-        client.execute {
-            val screen = client.currentScreen
-            if (screen !is net.minecraft.client.gui.screen.ingame.HandledScreen<*>) {
-                future.complete(-1)
-                return@execute
-            }
-
-            val handler = screen.screenHandler
-            if (handler == null) {
-                future.complete(-1)
-                return@execute
-            }
-
-            val chestSize = when (handler) {
-                is GenericContainerScreenHandler -> handler.rows * 9
-                else -> 27
-            }
-
-            // Inventaire principal dans le menu coffre: chestSize to chestSize+26
-            val invStart = chestSize
-            val invEnd = chestSize + 26
-
-            // Chercher un slot vide
-            for (i in invStart..invEnd) {
-                if (i < handler.slots.size) {
-                    val slot = handler.slots[i]
-                    if (slot.stack.isEmpty) {
-                        logger.debug("Slot vide trouve dans inventaire principal: $i")
-                        future.complete(i)
-                        return@execute
-                    }
-                }
-            }
-
-            logger.warn("Inventaire principal plein")
-            future.complete(-1)
-        }
-
-        return try {
-            future.get(5, TimeUnit.SECONDS)
-        } catch (e: Exception) {
-            logger.error("Erreur lors de la recherche d'un slot inventaire: ${e.message}")
-            -1
-        }
+        val slot = findSlotInMenu("slot vide de l'inventaire principal", { playerSlots(it).take(27) }) { it.isEmpty }
+        if (slot < 0) logger.warn("Inventaire principal plein")
+        return slot
     }
 
     /**
@@ -1212,50 +702,9 @@ object InventoryManager {
      * @return Nombre total de graines dans l'inventaire joueur
      */
     fun countSeedsInPlayerInventoryInChestMenu(seedType: String): Int {
-        val future = CompletableFuture<Int>()
-        val targetItem = seedTypeToItem[seedType]
-
-        if (targetItem == null) {
-            return 0
-        }
-
-        client.execute {
-            val screen = client.currentScreen
-            if (screen !is net.minecraft.client.gui.screen.ingame.HandledScreen<*>) {
-                future.complete(0)
-                return@execute
-            }
-
-            val handler = screen.screenHandler
-            if (handler == null) {
-                future.complete(0)
-                return@execute
-            }
-
-            val chestSize = when (handler) {
-                is GenericContainerScreenHandler -> handler.rows * 9
-                else -> 27
-            }
-
-            var count = 0
-            // Parcourir les slots de l'inventaire du joueur dans le menu
-            for (i in chestSize until handler.slots.size) {
-                val slot = handler.slots[i]
-                val stack = slot.stack
-
-                if (!stack.isEmpty && stack.item == targetItem) {
-                    count += stack.count
-                }
-            }
-
-            future.complete(count)
-        }
-
-        return try {
-            future.get(5, TimeUnit.SECONDS)
-        } catch (e: Exception) {
-            logger.error("Erreur lors du comptage des graines: ${e.message}")
-            0
+        val targetItem = seedTypeToItem[seedType] ?: return 0
+        return readOpenMenu("graines de l'inventaire", 0) { handler ->
+            playerSlots(handler).map { handler.slots[it].stack }.filter { it.item == targetItem }.sumOf { it.count }
         }
     }
 }
