@@ -166,15 +166,17 @@ class ConfigScreen(private val parent: Screen? = null) : Screen(Text.literal("Ag
         }.dimensions(centerX + 5, buttonY, 100, 20).build())
 
         // === Boutons de test (en haut a droite) ===
-        val testButtonX = width - 90
-        val testButtonWidth = 80
+        // Deux par ligne: une colonne descendait sur les homes dans une petite fenetre
+        val testButtonWidth = 44
+        val testLeftX = width - 100
+        val testRightX = testLeftX + testButtonWidth + 2
         val canRunTests = !isBotActive && client?.player != null  // Les tests agissent dans le jeu
 
         // Test transition matin (deposer seaux)
         val testMatinButton = ButtonWidget.builder(Text.literal("Matin")) { _ ->
             close()
             TestActions.testTransitionMatin()
-        }.dimensions(testButtonX, 15, testButtonWidth, 16).build()
+        }.dimensions(testLeftX, 15, testButtonWidth, 16).build()
         testMatinButton.active = canRunTests
         addDrawableChild(testMatinButton)
 
@@ -182,7 +184,7 @@ class ConfigScreen(private val parent: Screen? = null) : Screen(Text.literal("Ag
         val testApremButton = ButtonWidget.builder(Text.literal("Aprem")) { _ ->
             close()
             TestActions.testTransitionApresMidi()
-        }.dimensions(testButtonX, 33, testButtonWidth, 16).build()
+        }.dimensions(testRightX, 15, testButtonWidth, 16).build()
         testApremButton.active = canRunTests
         addDrawableChild(testApremButton)
 
@@ -190,7 +192,7 @@ class ConfigScreen(private val parent: Screen? = null) : Screen(Text.literal("Ag
         val testEauButton = ButtonWidget.builder(Text.literal("/eau")) { _ ->
             close()
             TestActions.testRemplissageEau()
-        }.dimensions(testButtonX, 51, testButtonWidth, 16).build()
+        }.dimensions(testLeftX, 33, testButtonWidth, 16).build()
         testEauButton.active = canRunTests
         addDrawableChild(testEauButton)
 
@@ -198,7 +200,7 @@ class ConfigScreen(private val parent: Screen? = null) : Screen(Text.literal("Ag
         val testPlanterButton = ButtonWidget.builder(Text.literal("Planter")) { _ ->
             close()
             TestActions.testPlanter()
-        }.dimensions(testButtonX, 69, testButtonWidth, 16).build()
+        }.dimensions(testRightX, 33, testButtonWidth, 16).build()
         testPlanterButton.active = canRunTests
         addDrawableChild(testPlanterButton)
 
@@ -260,7 +262,7 @@ class ConfigScreen(private val parent: Screen? = null) : Screen(Text.literal("Ag
         context.drawCenteredTextWithShadow(textRenderer, title, centerX, 15, 0xFFFFFF)
 
         // Label section Tests (en haut a droite)
-        context.drawTextWithShadow(textRenderer, "Tests:", width - 90, 5, 0xFF5555)
+        context.drawTextWithShadow(textRenderer, "Tests:", width - 100, 5, 0xFF5555)
 
         // Label section Auto-Reponse (en haut a gauche)
         context.drawTextWithShadow(textRenderer, "Chat:", 10, 5, 0x55FF55)
