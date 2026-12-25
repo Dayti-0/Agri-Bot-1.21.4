@@ -1,0 +1,374 @@
+package fr.nix.agribot.core.bot
+
+import fr.nix.agribot.core.farm.WaitReason
+import fr.nix.agribot.core.simulation.FakeServer
+import fr.nix.agribot.core.simulation.Farm
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
+import java.time.LocalTime
+
+/** Ce qui peut mal tourner sur le serveur, et comment le bot s'en sort. */
+class FarmBotIncidentsTest {
+    private fun farm(stations: Int = 4, start: String = "2026-03-10T14:00", seeds: Int = 64): Farm {
+        val farm = Farm(start)
+        repeat(stations) { farm.server.addStation("st$it") }
+        if (seeds > 0) farm.server.give(0, Farm.seeds(seeds))
+        farm.server.give(1, FakeServer.buckets(16))
+        farm.configure()
+        return farm
+    }
+
+    private fun Farm.startAndReach(visits: Int) {
+        assertTrue(bot.start())
+        runUntil("$visits visites") { server.visits.size == visits }
+    }
+
+    private fun Farm.finishTour() = runUntil("fin du tour", maxMinutes = 300) { bot.plan?.reason in setOf(WaitReason.GROWTH, WaitReason.WATER) }
+
+    private fun Farm.waitMinutes(): Long = (bot.plan!!.at - clock.millis()) / 60_000
+
+    @ParameterizedTest
+    @ValueSource(ints = [0, 40, 80, 120, 160, 200, 240, 300, 400])
+    fun `reprend a la meme station apres une deconnexion, sans revisiter les autres`(ticks: Int) {
+        val farm = farm()
+        farm.startAndReach(visits = 2)
+        farm.tick(ticks)
+        farm.server.kick("Timed out")
+        farm.tick(2)
+        assertEquals(WaitReason.DISCONNECTED, farm.bot.plan?.reason, farm.report())
+        assertEquals(1, farm.waitMinutes())
+        assertTrue(farm.server.keysHeld.isEmpty())
+
+        farm.finishTour()
+        assertEquals(List(4) { 1 }, farm.server.stations.map { it.plantings }, farm.report())
+        assertTrue(farm.server.stations.all { it.isFull })
+        assertTrue(farm.server.visits.count { it == "st0" } == 1)
+        assertEquals(2, farm.server.connections)
+    }
+
+    @Test
+    fun `se met a l'abri pendant un event puis termine le tour`() {
+        val farm = farm()
+        farm.startAndReach(visits = 2)
+        farm.tick(60)
+        farm.server.startEvent("Vous avez été téléporté à l'event !")
+        farm.tick(10)
+        assertEquals(WaitReason.EVENT, farm.bot.plan?.reason, farm.report())
+        assertEquals(119, farm.waitMinutes())
+        assertNull(farm.server.serverAddress)
+
+        farm.finishTour()
+        assertEquals(List(4) { 1 }, farm.server.stations.map { it.plantings }, farm.report())
+    }
+
+    @Test
+    fun `une annonce vague n'est un event que si le joueur est deplace`() {
+        val farm = farm()
+        farm.startAndReach(visits = 2)
+        farm.tick(60)
+        farm.server.message("Téléportation des joueurs vers l'arène dans 5 minutes")
+        farm.tick(20)
+        assertEquals(Phase.WORKING, farm.bot.phase, farm.report())
+        farm.server.startEvent(announcement = null)
+        farm.tick(10)
+        assertEquals(WaitReason.EVENT, farm.bot.plan?.reason, farm.report())
+    }
+
+    @Test
+    fun `une demande de teleportation d'un joueur n'est pas un event`() {
+        val farm = farm()
+        farm.startAndReach(visits = 1)
+        farm.server.message("Steve souhaite se téléporter à vous. /tpaccept pour accepter")
+        farm.finishTour()
+        assertEquals(1, farm.server.connections)
+    }
+
+    @Test
+    fun `retourne en jeu quand le serveur renvoie au hub`() {
+        val farm = farm()
+        farm.startAndReach(visits = 3)
+        farm.server.sendToHub()
+        farm.runUntil("retour en jeu", maxMinutes = 3) { farm.server.isAtFarm }
+        farm.finishTour()
+        assertEquals(1, farm.server.connections)
+        assertEquals(List(4) { 1 }, farm.server.stations.map { it.plantings }, farm.report())
+    }
+
+    @Test
+    fun `une station bloquee est retentee, puis sautee`() {
+        val farm = farm()
+        farm.server.closedPlaces += "st1"
+        farm.bot.start()
+        farm.finishTour()
+        assertEquals(listOf(1, 0, 1, 1), farm.server.stations.map { it.plantings }, farm.report())
+        // Un essai, un deuxième sur place, un troisième après reconnexion
+        assertEquals(3, farm.server.visits.count { it == "st1" })
+        assertEquals(2, farm.server.connections)
+        assertTrue(farm.notices.any { it.second.key == "agribot.notice.station_skipped" })
+        // Elle ne fait pas revenir le bot plus tôt
+        assertTrue(farm.waitMinutes() > 200) { farm.report() }
+    }
+
+    @Test
+    fun `attend de plus en plus longtemps quand plus rien ne repond`() {
+        val farm = farm(stations = 6)
+        farm.server.closedPlaces += farm.server.places.keys
+        farm.bot.start()
+        val waits = mutableListOf<Long>()
+        repeat(6) {
+            farm.runUntil("erreur", maxMinutes = 30) { farm.bot.plan?.reason == WaitReason.ERROR }
+            waits += (farm.bot.plan!!.at - farm.clock.millis()) / 1000
+            farm.skipToDeparture()
+            farm.runUntil("nouvel essai", maxMinutes = 30) { farm.bot.isActing }
+        }
+        assertEquals(listOf(30L, 60L, 120L, 240L, 480L, 600L), waits, farm.report())
+        assertTrue(farm.notices.any { it.second.key == "agribot.notice.error" })
+    }
+
+    @Test
+    fun `s'arrete si le compte est refuse, sans se reconnecter en boucle`() {
+        val farm = farm()
+        farm.server.refusesConnection = "Vous êtes banni de ce serveur"
+        farm.bot.start()
+        farm.tick(20 * 60 * 10)
+        assertEquals(1, farm.server.connections)
+        assertEquals(Phase.STOPPED, farm.bot.phase)
+        assertEquals("agribot.error.refused", farm.bot.stopReason?.key)
+    }
+
+    @Test
+    fun `ne deconnecte pas le joueur connecte ailleurs`() {
+        val farm = farm()
+        farm.startAndReach(visits = 1)
+        farm.server.kick("You logged in from another location")
+        farm.tick(20 * 60 * 30)
+        assertEquals(Phase.PAUSED, farm.bot.phase)
+        assertEquals(1, farm.server.connections)
+        assertEquals("agribot.attention.other_location", farm.bot.attention?.key)
+
+        farm.bot.resume()
+        farm.finishTour()
+        assertEquals(List(4) { 1 }, farm.server.stations.map { it.plantings }, farm.report())
+    }
+
+    @Test
+    fun `espace ses tentatives quand le serveur est injoignable`() {
+        val farm = farm()
+        farm.server.refusesConnection = "Connection refused: no further information"
+        farm.bot.start()
+        farm.tick(20 * 60 * 60)
+        // 5, 5, 10, 20, 40, 80, 160 puis 300 s entre deux essais
+        assertTrue(farm.server.connections in 15..18) { "${farm.server.connections} connexions en une heure" }
+        farm.server.refusesConnection = null
+        farm.finishTour()
+        assertEquals(List(4) { 1 }, farm.server.stations.map { it.plantings }, farm.report())
+    }
+
+    @Test
+    fun `laisse le joueur resoudre le captcha`() {
+        val farm = farm()
+        farm.server.captcha = true
+        farm.bot.start()
+        farm.tick(20 * 30)
+        assertEquals("agribot.attention.captcha", farm.bot.attention?.key, farm.report())
+        assertEquals(1, farm.server.connections)
+        assertTrue(farm.notices.any { it.second.key == "agribot.notice.captcha" })
+
+        farm.server.solveCaptcha()
+        farm.finishTour()
+        assertNull(farm.bot.attention)
+        assertEquals(1, farm.server.connections)
+    }
+
+    @Test
+    fun `attend le joueur si le captcha l'a fait expulser`() {
+        val farm = farm()
+        farm.server.captcha = true
+        farm.bot.start()
+        farm.tick(20 * 30)
+        farm.server.kick("Captcha non résolu")
+        farm.tick(20 * 60 * 20)
+        assertEquals(Phase.PAUSED, farm.bot.phase)
+        assertEquals(1, farm.server.connections)
+    }
+
+    @Test
+    fun `n'envoie jamais le mot de passe a un autre serveur`() {
+        val farm = farm()
+        farm.server.joinByHand("autre.serveur.fr")
+        farm.bot.start()
+        farm.bot.leaveNow()
+        farm.tick(40)
+        assertTrue(farm.server.commands.none { it.startsWith("login") })
+        farm.finishTour()
+        assertEquals("play.test.fr", farm.core.settings.server.address)
+    }
+
+    @Test
+    fun `ne sort pas le joueur d'un autre monde quand l'heure arrive`() {
+        val farm = farm()
+        farm.bot.start()
+        farm.finishTour()
+        farm.skipToDeparture()
+        farm.server.joinByHand("autre.serveur.fr")
+        farm.tick(20 * 60 * 5)
+        assertEquals("autre.serveur.fr", farm.server.serverAddress)
+        assertEquals("agribot.attention.elsewhere", farm.bot.attention?.key)
+
+        farm.server.disconnect()
+        farm.finishTour()
+        assertEquals(List(4) { 1 }, farm.server.stations.map { it.harvests }, farm.report())
+    }
+
+    @Test
+    fun `previent avant de prendre la main sur un joueur deja en jeu`() {
+        val farm = farm()
+        farm.bot.start()
+        farm.finishTour()
+        farm.skipToDeparture()
+        farm.server.joinByHand("play.test.fr")
+        farm.tick(20 * 5)
+        assertFalse(farm.bot.isActing)
+        assertTrue(farm.notices.any { it.second.key == "agribot.notice.takeover" })
+        farm.runUntil("départ", maxMinutes = 1) { farm.bot.isActing }
+    }
+
+    @Test
+    fun `pause puis reprise sans quitter le serveur`() {
+        val farm = farm()
+        farm.startAndReach(visits = 2)
+        farm.tick(70)
+        farm.bot.pause()
+        farm.tick(2)
+        assertEquals(Phase.PAUSED, farm.bot.phase)
+        assertTrue(farm.server.keysHeld.isEmpty())
+        assertNull(farm.server.menu)
+        val commands = farm.server.commands.size
+        farm.tick(20 * 60)
+        assertEquals(commands, farm.server.commands.size)
+        assertEquals("play.test.fr", farm.server.serverAddress)
+
+        farm.bot.resume()
+        farm.finishTour()
+        assertEquals(List(4) { 1 }, farm.server.stations.map { it.plantings }, farm.report())
+        assertEquals(1, farm.server.connections)
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = [1, 60, 150, 250, 400, 500, 550, 600, 650, 700, 800])
+    fun `s'arrete proprement a n'importe quel moment`(ticks: Int) {
+        val farm = farm()
+        farm.bot.start()
+        farm.tick(ticks)
+        farm.bot.stop()
+        farm.tick(5)
+        val commands = farm.server.commands.size
+        farm.tick(20 * 60)
+        assertEquals(Phase.STOPPED, farm.bot.phase)
+        assertTrue(farm.server.keysHeld.isEmpty())
+        assertNull(farm.server.menu)
+        assertNull(farm.server.heldOnCursor)
+        assertEquals(commands, farm.server.commands.size)
+        assertFalse(farm.core.ledger.memory.running)
+
+        // Et il peut repartir : seules les stations qui en ont besoin sont visitées
+        assertTrue(farm.bot.start())
+        farm.finishTour()
+        assertEquals(List(4) { 1 }, farm.server.stations.map { it.plantings }, farm.report())
+    }
+
+    @Test
+    fun `une session coupee par la fermeture du jeu reprend la ou elle en etait`() {
+        val farm = farm()
+        farm.startAndReach(visits = 3)
+        farm.restartGame()
+        assertTrue(farm.core.ledger.wasInterrupted)
+        assertTrue(farm.bot.start())
+        farm.finishTour()
+        assertEquals(1, farm.server.visits.count { it == "st0" })
+        assertEquals(List(4) { 1 }, farm.server.stations.map { it.plantings }, farm.report())
+    }
+
+    @Test
+    fun `n'agit pas pendant que le joueur ecrit dans le chat`() {
+        val farm = farm()
+        farm.startAndReach(visits = 2)
+        farm.server.isPlayerBusy = true
+        farm.tick(20 * 30)
+        assertNull(farm.server.menu)
+        assertEquals(2, farm.server.visits.size)
+        farm.server.isPlayerBusy = false
+        farm.finishTour()
+        assertEquals(List(4) { 1 }, farm.server.stations.map { it.plantings }, farm.report())
+    }
+
+    @Test
+    fun `evite le redemarrage quotidien`() {
+        val farm = farm(start = "2026-03-10T05:45")
+        farm.bot.start()
+        farm.tick(5)
+        assertEquals(WaitReason.RESTART, farm.bot.plan?.reason)
+        assertEquals(LocalTime.of(6, 40, 1), java.time.Instant.ofEpochMilli(farm.bot.plan!!.at).atZone(farm.zone).toLocalTime())
+        assertEquals(0, farm.server.connections)
+        farm.finishTour()
+        assertEquals(1, farm.server.connections)
+    }
+
+    @Test
+    fun `revient plus tard quand les plantes suivantes ne sont pas pretes`() {
+        val farm = Farm()
+        val brocoli = fr.nix.agribot.core.plant.Plants.default
+        repeat(2) { farm.server.addStation("pret$it", planted = brocoli) }
+        farm.clock.advance(java.time.Duration.ofMinutes(40))
+        repeat(5) { farm.server.addStation("tard$it", planted = brocoli) }
+        // Une récolte demande 334 minutes : les premières sont prêtes, les autres le seront dans 24 minutes
+        farm.clock.advance(java.time.Duration.ofMinutes(310))
+        farm.server.give(0, Farm.seeds())
+        farm.server.give(1, FakeServer.buckets(16))
+        farm.configure()
+
+        farm.bot.start()
+        farm.runUntil("retour anticipé", maxMinutes = 30) { farm.bot.plan != null }
+        assertEquals(WaitReason.NOT_READY, farm.bot.plan!!.reason, farm.report())
+        // Trois stations pas prêtes suffisent pour comprendre : les deux dernières ne sont pas visitées
+        assertEquals(5, farm.server.visits.size)
+        assertEquals(30, farm.waitMinutes())
+
+        farm.finishTour()
+        assertEquals(List(7) { 1 }, farm.server.stations.map { it.harvests }, farm.report())
+    }
+
+    @Test
+    fun `sans graine ni coffre, s'arrete en expliquant pourquoi`() {
+        val farm = farm(seeds = 0)
+        farm.bot.start()
+        farm.runUntil("arrêt") { !farm.bot.isRunning }
+        assertEquals("agribot.error.no_seeds", farm.bot.stopReason?.key)
+        assertNull(farm.server.serverAddress)
+    }
+
+    @Test
+    fun `refuse de demarrer sans station`() {
+        val farm = Farm()
+        farm.configure()
+        assertFalse(farm.bot.start())
+        assertNotNull(farm.bot.stopReason)
+    }
+
+    @Test
+    fun `mot de passe refuse, home inconnu, le journal garde la reponse du serveur`() {
+        val farm = farm()
+        farm.configure { it.copy(stations = it.stations + fr.nix.agribot.core.config.Station("inconnue")) }
+        farm.bot.start()
+        farm.finishTour()
+        val failure = farm.journal.entries.first { it.text.key == "agribot.log.station_failed" && it.text.args[0] == "inconnue" }
+        assertTrue("n'existe pas" in failure.text.toString()) { failure.text.toString() }
+        assertEquals(List(4) { 1 }, farm.server.stations.map { it.plantings })
+    }
+}
