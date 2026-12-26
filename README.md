@@ -1,29 +1,123 @@
 # AgriBot
 
-Mod Fabric pour Minecraft 1.21.4 : le bot se connecte au serveur, récolte, replante et arrose les stations, puis attend la prochaine pousse et recommence.
+Mod Fabric pour Minecraft 1.21.4 qui s'occupe des stations de croissance de SurvivalWorld : il se connecte, récolte, replante, arrose, puis attend la prochaine récolte et recommence.
+
+> [!WARNING]
+> Le [règlement de SurvivalWorld](https://survivalworld.gitbook.io/survivalworld/la-boite-a-informations/reglement-in-game) interdit les systèmes qui jouent à la place du joueur et les systèmes d'anti-AFK. Sans l'accord de l'équipe du serveur, utiliser ce mod peut faire sanctionner votre compte.
+
+![L'accueil du panneau](docs/images/accueil.jpg)
+
+| Culture | Statistiques |
+| --- | --- |
+| ![Boost, eau, prix et liste des plantes](docs/images/culture.jpg) | ![Profit des derniers passages et détail par plante](docs/images/statistiques.jpg) |
 
 ## Installer
 
-1. Installer [Fabric Loader](https://fabricmc.net/use/installer/) 0.18.4 ou plus pour Minecraft 1.21.4, avec les mods Fabric API et Fabric Language Kotlin.
-2. Récupérer `agribot-1.0.0.jar` : sur GitHub, onglet **Actions**, dernier « Build » réussi, fichier `agribot-mod` en bas de la page.
-3. Copier le `.jar` (pas celui qui finit par `-sources`) dans le dossier `mods`.
+1. Installer [Fabric Loader](https://fabricmc.net/use/installer/) 0.18.4 ou plus récent pour **Minecraft 1.21.4**.
+2. Mettre dans le dossier `mods` : [Fabric API](https://modrinth.com/mod/fabric-api) 0.119.4 ou plus récent, [Fabric Language Kotlin](https://modrinth.com/mod/fabric-language-kotlin) 1.13.8 ou plus récent, et `agribot-2.0.0.jar`.
 
-## Utiliser
+Le `.jar` du mod se trouve sur GitHub : onglet **Actions**, dernier « Build » réussi, fichier `agribot` en bas de la page. Prendre celui qui ne finit pas par `-sources`.
 
-Tout se passe sur l'écran **Multijoueur**.
+**Vous veniez de la version 1 ?** Remplacez l'ancien `.jar`. Les réglages, le mot de passe, les stations et les statistiques sont repris au premier lancement. Les anciens fichiers restent en place ; la page Options propose de les supprimer, car ils contiennent le mot de passe en clair.
 
-- **Config** : plante, boost, homes des coffres, mot de passe `/login`, stations. La molette fait défiler les stations.
-- **AgriBot** : se connecte et lance le bot. Le bouton juste à gauche ajoute 10 minutes d'attente, **0** remet l'attente à zéro.
-- **Stop** : arrête le bot, le minuteur et le démarrage automatique. Visible seulement quand il y a quelque chose à arrêter, aussi dans le menu pause (Échap) sous le nom **Stop AgriBot**.
-- **Stats** : gains par plante, et classement des plantes par profit horaire avec le boost réglé.
+## Premiers pas
 
-Le mot de passe n'est envoyé qu'au serveur configuré. Il est enregistré en clair dans `config/agribot.json` : ne pas partager ce fichier.
+Le panneau s'ouvre avec la touche **J** en jeu, ou avec le bouton **AgriBot** de la liste des serveurs et du menu de pause. Chaque réglage est enregistré dès qu'il change.
+
+1. **Stations** : le nom du home de chaque station, dans l'ordre de visite. « Ajouter une série » crée d'un coup `station1` à `station12`.
+2. **Culture** : la plante, le boost et la durée de l'eau.
+3. **Coffres** : le home du coffre à seaux, et celui du coffre à graines si vous en avez un.
+4. **Connexion** : le mot de passe de `/login`.
+5. **Accueil** : « Démarrer ».
+
+S'il manque quelque chose, l'accueil le dit et mène à la bonne page.
+
+## Utiliser le bot
+
+| Bouton | Effet |
+| --- | --- |
+| Démarrer | Commence tout de suite s'il y a du travail. Si tout pousse encore, attend la prochaine récolte. |
+| Tout visiter | Visite toutes les stations, même celles qui poussent encore. |
+| Programmer | Démarre après le délai choisi. |
+| Récolter maintenant | N'attend pas la fin du compte à rebours. |
+| Pause | Vous rend la main sans rien oublier. « Reprendre » continue à la même station. |
+| Arrêter | Arrête le bot. Ce qui pousse dans chaque station reste connu. |
+
+Bot arrêté et joueur sur le serveur, l'accueil propose aussi des actions seules : visiter une station en cliquant dessus, régler les seaux, les remplir, prendre des graines.
+
+Pendant que le bot travaille, le jeu peut rester en arrière-plan. Un bandeau dans un coin de l'écran dit ce qu'il fait et quand il repart :
+
+![Le bandeau pendant une récolte](docs/images/bandeau.jpg)
+
+Deux autres touches, sans affectation au départ, démarrent et mettent en pause le bot : Options, Commandes, AgriBot.
+
+### Ce qu'il fait tout seul
+
+- Il récolte les stations prêtes en même temps pendant un seul passage. Une station décalée a son propre passage.
+- Il arrose seulement si l'eau ne tient pas jusqu'à la récolte, et revient arroser entre deux récoltes s'il le faut.
+- Il évite le redémarrage quotidien du serveur, et garde un seul seau sur lui le matin si vous le voulez.
+- Il tient compte de ce que vous faites à la main : il ne refait pas une station que vous venez de récolter et de semer.
+
+### Quand quelque chose se passe mal
+
+| Situation | Réaction |
+| --- | --- |
+| Connexion coupée, redémarrage | Il revient et reprend à la station où il en était. |
+| Renvoi au hub | Il retourne sur le serveur de jeu et reprend. |
+| Déconnexions ou renvois répétés | Il espace ses retours et vous prévient. |
+| Serveur injoignable | Il réessaie, de moins en moins souvent. |
+| Une station échoue | Nouvel essai, puis reconnexion, puis il la saute et vous prévient. |
+| Event qui téléporte tout le monde | Il se déconnecte et revient plus tard. |
+| Captcha | Il vous appelle et attend votre réponse. |
+| Compte connecté ailleurs | Il se met en pause. |
+| Plus de graines | Il s'arrête et vous prévient. |
+| Vous êtes dans un autre monde | Il vous prévient et attend que vous en sortiez. |
+
+## Réponses automatiques
+
+Cette fonction est désactivée au départ. Avec une clé API [Mistral](https://console.mistral.ai/), le mod répond aux joueurs qui vous parlent, pendant les minutes qui suivent chaque arrivée du bot.
+
+- Les messages des autres joueurs sont alors envoyés à Mistral.
+- Chaque réponse commence par `[auto]`, sauf si vous retirez cette marque.
+- À la question « tu es un bot ? », le mod ne répond jamais : il vous appelle.
+- Le banc d'essai montre ce qu'il répondrait, sans rien envoyer sur le serveur.
+
+## Fichiers et confidentialité
+
+Tout est dans `config/agribot/` :
+
+| Fichier | Contenu |
+| --- | --- |
+| `settings.json` | Réglages, y compris les textes du serveur reconnus par le mod |
+| `secrets.json` | Mot de passe et clé API, **en clair** : ne partagez jamais ce fichier |
+| `memory.json` | Ce qui pousse dans chaque station, et depuis quand |
+| `stats.json` | Statistiques |
+| `journal.log` | Ce que le mod a fait |
+
+Le mot de passe n'est envoyé qu'au serveur configuré. Il est retiré des journaux et des rapports. La clé API peut aussi venir de la variable d'environnement `MISTRAL_API_KEY`.
+
+Un fichier modifié à la main peut contenir une erreur : seule la valeur impossible est remplacée. Un fichier illisible est gardé sous le nom `.corrompu`, et la dernière sauvegarde le remplace.
+
+## En cas de problème
+
+Ne gardez pas de boussole dans la barre d'objets : c'est à elle que le bot reconnaît le hub.
+
+La page **Journal** raconte ce que le mod a fait et pourquoi. « Copier un rapport » rassemble les versions, les réglages et les dernières lignes, sans le mot de passe ni la clé, à coller dans un [signalement](https://github.com/Dayti-0/Agri-Bot-1.21.4/issues).
+
+Si le serveur change le texte d'un message, par exemple « Votre Station de Croissance est déjà pleine d'eau », corrigez-le dans la partie `serverTexts` de `settings.json`, jeu fermé.
 
 ## Développer
 
+Il faut Java 21.
+
 ```bash
-./gradlew build               # compile et lance les tests unitaires (src/test)
-./gradlew runClientGameTest   # ouvre le vrai jeu et vérifie écrans, coffre et connexion sur un serveur local (src/gametest)
+./gradlew build                   # compile et teste le cœur du bot, sans Minecraft
+./gradlew runClientGameTest       # teste dans le vrai client, sur un serveur local
+./gradlew runProductionGameTest   # pareil, avec le jar livré
 ```
 
-La détection des menus est décrite dans [MENU_DETECTION.md](MENU_DETECTION.md).
+Les tests en jeu ne contactent jamais le vrai serveur. L'organisation du code est décrite dans [docs/architecture.md](docs/architecture.md), et les nouveautés dans [CHANGELOG.md](CHANGELOG.md).
+
+## Licence
+
+[CC0 1.0](LICENSE) : domaine public.

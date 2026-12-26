@@ -1,76 +1,171 @@
 package fr.nix.agribot.gametest
 
 import fr.nix.agribot.AgriBotClient
-import fr.nix.agribot.config.AgriConfig
-import fr.nix.agribot.config.AutoResponseConfig
+import fr.nix.agribot.core.AgriCore
+import fr.nix.agribot.core.Msg
+import fr.nix.agribot.core.config.Secrets
+import fr.nix.agribot.core.config.ServerSettings
+import fr.nix.agribot.core.config.Settings
+import fr.nix.agribot.core.journal.diagnostic
+import fr.nix.agribot.ui.kit.ScrollArea
+import fr.nix.agribot.ui.kit.tr
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext
+import net.minecraft.client.MinecraftClient
 import net.minecraft.client.gui.screen.Screen
 import net.minecraft.client.gui.screen.TitleScreen
 import net.minecraft.client.gui.widget.ClickableWidget
 import net.minecraft.client.gui.widget.TextFieldWidget
+import net.minecraft.client.option.KeyBinding
+import net.minecraft.client.util.InputUtil
+import org.lwjgl.glfw.GLFW
 
-/** Adresse ou rien ne repond: les tests ne doivent jamais joindre le vrai serveur */
+/** Adresse où rien ne répond : les tests ne doivent jamais joindre le vrai serveur */
 const val NO_SERVER = "localhost:1"
 
-fun check(condition: Boolean, message: String) {
-    if (!condition) throw AssertionError(message)
+const val PASSWORD = "mot-de-passe-de-test"
+
+/** Le mod tel qu'il tourne dans le client testé */
+val core: AgriCore get() = AgriBotClient.core
+
+fun check(condition: Boolean, message: () -> String) {
+    if (!condition) throw AssertionError(message())
 }
 
-fun <T> checkEquals(expected: T, actual: T, what: String) =
-    check(expected == actual, "$what: attendu <$expected>, obtenu <$actual>")
+fun <T> checkEquals(expected: T, actual: T, what: String) = check(expected == actual) { "$what : attendu <$expected>, obtenu <$actual>" }
 
-/** Change l'adresse du serveur, en lecture seule dans la configuration */
-fun setServerAddress(address: String) {
-    val field = AgriConfig::class.java.getDeclaredField("serverAddress")
-    field.isAccessible = true
-    field.set(AgriBotClient.config, address)
-}
+/** Agit sur le thread du jeu et attend le résultat */
+fun <T> ClientGameTestContext.onClient(action: (MinecraftClient) -> T): T = computeOnClient<T, RuntimeException> { action(it) }
 
-/** Remplace la configuration utilisee par le mod */
-fun useConfig(config: AgriConfig) {
-    val field = AgriBotClient::class.java.getDeclaredField("config")
-    field.isAccessible = true
-    field.set(null, config)
-}
+private val failures = mutableListOf<String>()
 
-/** Configuration complete avec des valeurs inventees */
-fun prepareConfig() {
-    setServerAddress(NO_SERVER)
-    AgriBotClient.config.apply {
-        loginPassword = "mot-de-passe-de-test"
-        homeCoffre = "coffre"
-        startupDelayMinutes = 0
-        setStation(0, "station1")
-        save()
+/**
+ * Déroule un test. S'il échoue, l'état du mod et une capture disent ce qui se passait, et les suivants sont joués quand même :
+ * lancer le jeu est long, autant tout apprendre en une fois.
+ */
+fun ClientGameTestContext.scenario(name: String, test: () -> Unit) {
+    println("=== $name")
+    try {
+        test()
+    } catch (e: Throwable) {
+        println("ECHEC $name")
+        e.printStackTrace()
+        failures.add("$name : ${e.message}")
+        println(onClient { core.diagnostic(emptyList(), Msg::tr) })
+        takeScreenshot("echec-$name")
+        onClient {
+            core.bot.stop()
+            core.game.releaseKeys()
+            core.game.disconnect()
+        }
+        waitTicks(2)
     }
-    // Sans cle API, l'auto-reponse empeche le bot de demarrer
-    AutoResponseConfig.get().enabled = false
+    onClient { core.bot.stop() }
 }
 
-/** Execute un test puis revient toujours au menu principal (exige par Fabric) */
-fun ClientGameTestContext.thenTitleScreen(test: () -> Unit) {
-    test()
+/** Termine au menu principal, comme l'exige Fabric, et dit quels tests ont échoué */
+fun ClientGameTestContext.endOfScenarios() {
     setScreen { TitleScreen() }
+    waitTicks(2)
+    check(failures.isEmpty()) { "Tests en échec :\n${failures.joinToString("\n")}" }
+}
+
+/** Donne une touche à une commande du mod, comme le joueur le ferait dans les options du jeu */
+fun bindKey(client: MinecraftClient, command: String, code: Int) {
+    client.options.allKeys.first { it.translationKey == "agribot.key.$command" }.setBoundKey(InputUtil.Type.KEYSYM.createFromCode(code))
+    KeyBinding.updateKeysByCode()
+}
+
+/** Repart de réglages neufs, qui ne mènent à aucun serveur */
+fun resetMod(change: (Settings) -> Settings = { it }) {
+    core.bot.stop()
+    core.save(change(Settings(server = ServerSettings(address = NO_SERVER))), Secrets(password = PASSWORD))
+    core.ledger.forgetStations()
+    core.stats.reset()
+}
+
+fun ClientGameTestContext.useLanguage(code: String) {
+    onClient {
+        it.languageManager.language = code
+        it.options.language = code
+        it.reloadResources()
+    }
+    waitFor({ it.overlay == null }, 2400)
+}
+
+/** @param scale Taille d'interface, 0 pour la plus grande possible */
+fun ClientGameTestContext.resize(width: Int, height: Int, scale: Int) {
+    input.resizeWindow(width, height)
+    onClient {
+        it.options.guiScale.value = scale
+        it.onResolutionChanged()
+    }
     waitTicks(2)
 }
 
-fun Screen.widgets(): List<ClickableWidget> = children().filterIsInstance<ClickableWidget>().filter { it.visible }
+// ------------------------------------------------------------ éléments des écrans
+
+fun Screen.scrollArea(): ScrollArea? = children().filterIsInstance<ScrollArea>().firstOrNull()
+
+/** Tout ce qui est cliquable, y compris dans la zone qui défile */
+fun Screen.widgets(): List<ClickableWidget> =
+    children().flatMap { if (it is ScrollArea) it.children() else listOf(it) }.filterIsInstance<ClickableWidget>().filter { it.visible }
 
 fun Screen.button(label: String): ClickableWidget? = widgets().find { it !is TextFieldWidget && it.message.string == label }
 
-fun Screen.field(name: String): TextFieldWidget =
-    children().filterIsInstance<TextFieldWidget>().first { it.message.string == name }
+fun Screen.field(label: String): TextFieldWidget? = widgets().filterIsInstance<TextFieldWidget>().find { it.message.string == label }
 
-/** Verifie que rien ne se chevauche et que rien ne sort de la fenetre */
+/** Clique avec la souris sur le bouton qui porte ce texte */
+fun ClientGameTestContext.click(key: String) = clickOn(key) { it.button(tr(key)) }
+
+/** Clique avec la souris au milieu d'un élément, en le faisant défiler jusqu'à l'écran s'il le faut */
+fun ClientGameTestContext.clickOn(what: String, find: (Screen) -> ClickableWidget?) {
+    fun find(client: MinecraftClient): Pair<Screen, ClickableWidget> {
+        val screen = client.currentScreen ?: throw AssertionError("$what : aucun écran ouvert")
+        return screen to (find(screen) ?: throw AssertionError("$what absent de ${screen.widgets().map { it.message.string }}"))
+    }
+    onClient { client ->
+        val (screen, widget) = find(client)
+        val area = screen.scrollArea()?.takeIf { widget in it.children() } ?: return@onClient
+        area.position += widget.y - area.getNavigationFocus().top - 30
+    }
+    waitTicks(2)
+    val (x, y) = onClient { client ->
+        val (_, widget) = find(client)
+        val scale = client.window.scaleFactor
+        (widget.x + widget.width / 2) * scale to (widget.y + widget.height / 2) * scale
+    }
+    input.setCursorPos(x, y)
+    waitTick()
+    input.pressMouse(GLFW.GLFW_MOUSE_BUTTON_LEFT)
+    waitTicks(2)
+}
+
+/** Remplace le contenu d'un champ, au clavier */
+fun ClientGameTestContext.type(key: String, text: String) {
+    clickOn(key) { it.field(tr(key)) }
+    input.holdControl()
+    input.pressKey(GLFW.GLFW_KEY_A)
+    input.releaseControl()
+    input.typeChars(text)
+    waitTick()
+}
+
+/** Vérifie que rien ne se chevauche, que rien ne sort de l'écran et que tout est traduit */
 fun Screen.checkLayout(where: String) {
-    val widgets = widgets()
     fun name(widget: ClickableWidget) = "'${widget.message.string}' (${widget.x},${widget.y} ${widget.width}x${widget.height})"
+    val area = scrollArea()
+    val inside = widgets().filter { area != null && it in area.children() }
+    val outside = widgets() - inside.toSet()
 
-    for ((index, a) in widgets.withIndex()) {
-        check(a.x >= 0 && a.y >= 0 && a.x + a.width <= width && a.y + a.height <= height, "$where ${width}x$height: ${name(a)} sort de l'ecran")
-        for (b in widgets.drop(index + 1)) {
-            val overlap = a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
-            check(!overlap, "$where ${width}x$height: ${name(a)} chevauche ${name(b)}")
-        }
+    for (widget in inside + outside) {
+        check(widget.width > 0 && widget.height > 0) { "$where : ${name(widget)} est invisible" }
+        check(widget.x >= 0 && widget.right <= width) { "$where : ${name(widget)} sort de l'écran" }
+        check(!widget.message.string.startsWith("agribot.")) { "$where : ${name(widget)} n'est pas traduit" }
+    }
+    // Ce qui défile peut dépasser en haut et en bas, pas les autres
+    outside.forEach { check(it.y >= 0 && it.bottom <= height) { "$where : ${name(it)} sort de l'écran" } }
+    for (group in listOf(inside, outside)) for ((index, a) in group.withIndex()) for (b in group.drop(index + 1)) {
+        val overlap = a.x < b.right && b.x < a.right && a.y < b.bottom && b.y < a.bottom
+        check(!overlap) { "$where : ${name(a)} chevauche ${name(b)}" }
     }
 }

@@ -1,0 +1,54 @@
+# Nouveautés
+
+## 2.0.0
+
+Refonte complète. Les réglages et les statistiques de la version 1 sont repris au premier lancement.
+
+### Nouveau
+
+- **Panneau unique** en neuf pages, ouvert avec J : accueil, stations, culture, coffres, connexion, réponses, statistiques, journal, options. Il remplace les écrans de configuration, de statistiques et de réponses.
+- **Bandeau en jeu** : ce que fait le bot, et le temps avant le prochain départ.
+- **Suivi de chaque station** : pousse, eau et dernière visite, gardés d'un lancement du jeu à l'autre. Ce que vous faites à la main y est noté aussi : le bot ne le refait pas.
+- **Pause** qui rend la main et reprend à la même station.
+- **Actions seules** : visiter une station, régler ou remplir les seaux, prendre des graines.
+- **Alertes** : bulle, son et fenêtre qui clignote quand le bot a besoin de vous.
+- **Journal** lisible en jeu, écrit aussi dans un fichier, et rapport à copier pour un signalement.
+- Heures du redémarrage, délais, limites et prix des plantes réglables depuis le panneau.
+- Traduction en anglais.
+
+### Changé
+
+- « Démarrer » attend la prochaine récolte si tout pousse encore. « Tout visiter » garde l'ancien comportement.
+- Le délai avant le départ se choisit sur l'accueil. Il remplace les boutons « +10 min » et « 0 » de la liste des serveurs.
+- Les boutons de test (« Matin », « Aprem », « /eau », « Planter ») deviennent des actions à la demande, sur l'accueil.
+- L'eau se compte station par station. Seules celles qui en manqueraient avant la récolte sont arrosées.
+- Une station qui échoue est d'abord réessayée sur place, sans quitter le serveur. Si elle finit par être sautée, le mod vous prévient.
+- Des déconnexions répétées espacent les retours du bot, qui vous prévient.
+- Un captcha est laissé au joueur : le bot l'appelle et attend, au lieu de se déconnecter pour l'éviter.
+- Les réponses automatiques sont désactivées au départ, sauf si la version 1 avait déjà une clé. Elles commencent par `[auto]`, et ne répondent jamais à la question « tu es un bot ? ».
+- Le bot prévient dix secondes avant de prendre la main, et ne sort jamais de lui-même le joueur d'un autre monde.
+- Les réglages sont enregistrés dès qu'ils changent.
+- Fabric API 0.119.4 et Fabric Language Kotlin 1.13.8 sont les versions minimales, vérifiées au lancement.
+
+### Corrigé
+
+- Les graines en réserve dans l'inventaire n'étaient jamais utilisées : le bot retournait au coffre dès que la barre d'objets était vide.
+- Le nombre de seaux à garder, réglable seulement dans le fichier, n'était presque jamais respecté. Au coffre de secours, seaux pleins et vides pouvaient être échangés.
+- L'eau était comptée depuis la fin du passage, pas depuis l'arrosage de chaque station.
+- Les statistiques comptaient chaque station visitée, même sans récolte.
+- Un message du serveur contenant « téléportation », par exemple la demande d'un autre joueur, suffisait à lancer la pause de deux heures.
+- La raison d'une déconnexion disparaissait avec son écran, et le bot insistait même avec un compte banni.
+- Le mod installé normalement ne trouvait pas le clic droit du jeu et en utilisait une imitation incomplète.
+- Le mode de test des réponses restait actif d'un lancement à l'autre : le mod n'écoutait alors que les messages commençant par `msg:`.
+- La prochaine récolte se décalait d'une heure les nuits de changement d'heure.
+- Une erreur du bot pouvait faire planter le jeu.
+- La liste des stations ne défilait pas avec un pavé tactile, et un bouton de test perdait les réglages en cours de saisie.
+
+### Sécurité
+
+- Le mot de passe et la clé API ont leur propre fichier, réservé au propriétaire là où le système le permet. Ils ne sont plus copiés dans une sauvegarde.
+- Ils sont aussi retirés du rapport à copier et de tous les journaux du mod.
+
+## 1.0.0
+
+Première version.

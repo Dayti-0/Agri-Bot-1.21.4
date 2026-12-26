@@ -4,38 +4,63 @@ on:
   push:
     branches:
       - main
-      - master
   pull_request:
-    branches:
-      - main
-      - master
+
+permissions:
+  contents: read
+
+# Un nouveau commit remplace la vérification du précédent
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
+    name: Compilation et tests du cœur
     runs-on: ubuntu-latest
-
+    timeout-minutes: 20
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up JDK 21
-        uses: actions/setup-java@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
         with:
+          distribution: temurin
           java-version: '21'
-          distribution: 'temurin'
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
 
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: Grant execute permission for gradlew
-        run: chmod +x gradlew
-
-      - name: Build with Gradle
+      - name: Compiler et tester
         run: ./gradlew build
 
-      - name: Upload build artifacts
-        uses: actions/upload-artifact@v4
+      - name: Empreinte du mod
+        run: sha256sum build/libs/*.jar
+
+      - uses: actions/upload-artifact@v7
         with:
-          name: agribot-mod
+          name: agribot
           path: build/libs/*.jar
           if-no-files-found: error
+
+  game:
+    name: Tests dans le vrai client Minecraft
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
+
+      - name: Lancer le jeu avec le mod compilé
+        run: ./gradlew runProductionGameTest
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: captures
+          path: build/run/productionGameTest/screenshots
+          if-no-files-found: ignore
