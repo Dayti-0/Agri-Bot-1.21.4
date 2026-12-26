@@ -1,5 +1,11 @@
 # Nouveautés
 
+## 2.0.1
+
+### Corrigé
+
+- Cliquer sur une plante faisait remonter la page Culture. Dans tout le panneau, une page ne bouge plus sous la souris quand on clique.
+
 ## 2.0.0
 
 Refonte complète. Les réglages et les statistiques de la version 1 sont repris au premier lancement.

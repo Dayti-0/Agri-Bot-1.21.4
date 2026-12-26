@@ -23,6 +23,7 @@ class PanelGameTest {
         context.scenario("saisie") { context.typedTextIsSaved() }
         context.scenario("clavier") { context.keyboardIsEnough() }
         context.scenario("stations") { context.stationsAreEdited() }
+        context.scenario("defilement") { context.pageStaysInPlace() }
         context.scenario("statistiques") { context.resetNeedsConfirmation() }
         context.scenario("journal") { context.reportIsCopied() }
         context.scenario("liste-des-serveurs") { context.buttonsInServerList() }
@@ -58,7 +59,6 @@ class PanelGameTest {
 
     /** @return false si la page est déjà en bas */
     private fun ClientGameTestContext.scrollOnePage(): Boolean {
-        fun position() = onClient { it.currentScreen!!.scrollArea()!!.position }
         val before = position()
         onClient { client -> client.currentScreen!!.scrollArea()!!.let { it.position += it.getNavigationFocus().height() - 20 } }
         waitTicks(2)
@@ -149,6 +149,86 @@ class PanelGameTest {
         clickOn("descendre la première") { it.button(tr("agribot.stations.down")) }
         clickOn("supprimer la première") { it.button(tr("agribot.stations.remove")) }
         checkEquals(listOf("serre", "station2", "station3"), names(), "stations après déplacement et suppression")
+    }
+
+    /** Un clic ne déplace pas la page sous la souris, même s'il la refait ou tombe sur un élément à moitié caché */
+    private fun ClientGameTestContext.pageStaysInPlace() {
+        onClient { resetMod { it.copy(stations = (1..20).map { number -> Station("station$number") }) } }
+        val plants = onClient { settings().plantBook.plants.map { it.name } }
+
+        openPanel(Tab.CROP)
+        scrollWithWheel(-30.0)
+        val shown = onClient { client -> client.currentScreen!!.shownWidgets().map { it.message.string }.filter { it in plants } }
+        check(shown.size > 6) { "la liste des plantes doit être à l'écran : $shown" }
+        for (name in shown) {
+            val place = placeOf(name)
+            clickInPlace(name) { it.button(name) }
+            waitTicks(4)
+            checkEquals(name, onClient { settings().plant.name }, "plante choisie")
+            checkEquals(place, placeOf(name), "place de « $name » après le clic")
+        }
+        takeScreenshot("plante-choisie-en-bas")
+
+        openPanel(Tab.STATIONS)
+        scrollWithWheel(-6.0)
+        val before = position()
+        clickInPlace("descendre") { screen -> screen.shownWidgets().find { it.message.string == tr("agribot.stations.down") } }
+        waitTicks(4)
+        checkEquals(before, position(), "défilement après avoir descendu une station")
+
+        // Le bouton dépasse en bas de la page : la ligne ajoutée doit apparaître en entier, prête à être nommée
+        onClient { client ->
+            val screen = client.currentScreen!!
+            screen.scrollArea()!!.let { it.position += screen.button(tr("agribot.stations.add"))!!.bottom - it.getNavigationFocus().bottom - 8 }
+        }
+        waitTicks(2)
+        clickInPlace("ajouter") { it.button(tr("agribot.stations.add")) }
+        waitTicks(4)
+        checkFocusIsShown("après « Ajouter une station »")
+        input.typeChars("serre")
+        input.pressKey(GLFW.GLFW_KEY_ENTER)
+        checkEquals("serre", onClient { settings().stations.last().name }, "station ajoutée au bas de la page")
+
+        // Au clavier, la page suit l'élément choisi
+        openPanel(Tab.CROP)
+        clickInPlace("boost") { it.field(tr("agribot.crop.boost")) }
+        repeat(20) {
+            input.pressKey(GLFW.GLFW_KEY_TAB)
+            waitTicks(4)
+            checkFocusIsShown("après Tab, ${it + 1} fois")
+        }
+        waitTicks(10)
+        val chosen = onClient { it.currentScreen!!.focusedWidget()!!.message.string }
+        val place = placeOf(chosen)
+        input.pressKey(GLFW.GLFW_KEY_ENTER)
+        waitTicks(4)
+        checkEquals(chosen, onClient { settings().plant.name }, "plante choisie avec Entrée")
+        checkEquals(chosen, onClient { it.currentScreen!!.focusedWidget()?.message?.string }, "élément actif après Entrée")
+        checkEquals(place, placeOf(chosen), "place de « $chosen » après Entrée")
+    }
+
+    private fun ClientGameTestContext.position() = onClient { it.currentScreen!!.scrollArea()!!.position }
+
+    private fun ClientGameTestContext.placeOf(label: String) = onClient { it.currentScreen!!.button(label)!!.y }
+
+    private fun ClientGameTestContext.scrollWithWheel(amount: Double) {
+        val (x, y) = onClient { client ->
+            val view = client.currentScreen!!.scrollArea()!!.getNavigationFocus()
+            val scale = client.window.scaleFactor
+            (view.left + view.width() / 2) * scale to (view.top + view.height() / 2) * scale
+        }
+        input.setCursorPos(x, y)
+        input.scroll(amount)
+        // Le défilement est progressif
+        waitTicks(10)
+        check(position() > 0) { "la molette doit faire défiler la page" }
+    }
+
+    private fun ClientGameTestContext.checkFocusIsShown(moment: String) = onClient { client ->
+        val screen = client.currentScreen!!
+        val widget = screen.focusedWidget() ?: throw AssertionError("rien n'est actif dans la page $moment")
+        val view = screen.scrollArea()!!.getNavigationFocus()
+        check(widget.y >= view.top && widget.bottom <= view.bottom) { "« ${widget.message.string} » n'est pas montré en entier $moment" }
     }
 
     private fun ClientGameTestContext.resetNeedsConfirmation() {
