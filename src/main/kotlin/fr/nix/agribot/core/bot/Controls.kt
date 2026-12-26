@@ -8,8 +8,11 @@ import fr.nix.agribot.core.game.Items
 import fr.nix.agribot.core.game.Link
 import fr.nix.agribot.core.game.Menu
 import fr.nix.agribot.core.game.Position
+import fr.nix.agribot.core.game.Spot
 import fr.nix.agribot.core.game.slotOf
+import fr.nix.agribot.core.msg
 import fr.nix.agribot.core.server.ServerSignals
+import fr.nix.agribot.core.walk.aimPoints
 
 const val TICKS_PER_SECOND = 20
 
@@ -50,6 +53,13 @@ class Controls(
 
     /** Le joueur veut reprendre la main */
     var pauseRequested = false
+
+    /** Home où se trouve le bot, null dès qu'il n'en est plus sûr */
+    var home: String? = null
+        private set
+
+    /** Pot de fleurs de la station : le bot le vise avant chaque clic. Null ailleurs que devant une station. */
+    var pot: Spot? = null
 
     /** Endroit où le bot doit se trouver, null pendant un déplacement voulu */
     private var anchor: Position? = null
@@ -126,6 +136,13 @@ class Controls(
         while (ticksHere < INVENTORY_TICKS || watch == Watch.FARM && hasCompass()) nextTick()
     }
 
+    /** Un tick de marche : l'endroit où le bot doit se trouver avance avec lui */
+    suspend fun nextStep() {
+        nextTick()
+        // Un bond n'est pas un pas : le serveur vient de déplacer le joueur
+        if (!wasMoved()) anchor = game.position
+    }
+
     suspend fun wait(ticks: Int) = repeat(ticks) { nextTick() }
 
     suspend fun waitMs(ms: Int) = wait(msToTicks(ms))
@@ -144,15 +161,27 @@ class Controls(
         waitUntil(MAX_PLAYER_TICKS) { !game.isPlayerBusy }
     }
 
+    /** Attend que le joueur s'arrête : il glisse un peu après avoir marché, et peut tomber en arrivant à un home */
+    suspend fun waitUntilStill() {
+        var last: Position? = null
+        waitUntil(MAX_SLIDE_TICKS) {
+            val before = last
+            val position = game.position
+            last = position
+            before != null && position != null && position.distanceTo(before) < STILL_DISTANCE
+        }
+    }
+
     /**
      * Va à un home.
      * @param firstStation Laisser plus de temps au serveur, juste après la connexion
+     * @param mustConfirm Ne pas croire le joueur arrivé si rien ne le montre
      * @return false si le joueur n'a pas bougé et que le serveur n'a rien confirmé
      */
-    suspend fun teleport(home: String, firstStation: Boolean = false): Boolean {
+    suspend fun teleport(home: String, firstStation: Boolean = false, mustConfirm: Boolean = false): Boolean {
         waitForPlayer()
         val from = game.position
-        anchor = null
+        forgetPosition()
         isTraveling = true
         signals.teleported = false
         signals.clearRecentMessages()
@@ -178,7 +207,15 @@ class Controls(
         anchor = game.position
         isTraveling = false
         ticksSinceTeleport = 0
-        return confirmed || !serverConfirmsTeleports
+        val isThere = confirmed || !serverConfirmsTeleports && !mustConfirm
+        if (isThere) this.home = home
+        return isThere
+    }
+
+    /** Pourquoi [teleport] n'a pas marché, avec la réponse du serveur s'il en a donné une */
+    fun teleportFailure(home: String): StationFailure {
+        val answer = signals.recentMessages.lastOrNull()
+        return StationFailure(if (answer == null) msg("agribot.error.teleport", home) else msg("agribot.error.teleport_refused", home, answer))
     }
 
     /** Le joueur n'est plus là où le bot l'a laissé */
@@ -192,20 +229,52 @@ class Controls(
     fun forgetPosition() {
         anchor = null
         ticksWithCompass = 0
+        forgetHome()
+    }
+
+    /** Oblige à repasser par le home avant la prochaine station */
+    fun forgetHome() {
+        home = null
+        pot = null
+    }
+
+    /** Pot de fleurs que le joueur a devant lui, null s'il regarde autre chose */
+    fun potInFront(): Spot? = game.aimedBlock?.takeIf { game.terrain.potAt(it) != null }
+
+    /** Regarde un pot de fleurs. @return false s'il est trop loin ou caché */
+    suspend fun aimAt(pot: Spot): Boolean {
+        if (game.aimedBlock == pot) return true
+        for (point in pot.aimPoints) {
+            val eyes = game.eyes ?: return false
+            if (game.terrain.firstBlock(eyes, point) != pot) continue
+            game.lookAt(point)
+            if (waitUntil(AIM_TICKS) { game.aimedBlock == pot }) return true
+        }
+        return false
+    }
+
+    /** Clic droit sur le pot de la station, ou sur ce que le joueur a devant lui s'il n'y a pas de pot */
+    suspend fun useItem() {
+        // Le pot est petit, et les yeux descendent quand le joueur s'accroupit : viser à nouveau avant chaque clic
+        val target = pot ?: potInFront().also { pot = it }
+        // Ne rien verser ni semer à côté
+        if (target != null && !aimAt(target)) throw StationFailure(msg("agribot.error.pot_hidden"))
+        game.useItem()
     }
 
     /**
      * Ouvre le menu du bloc visé et attend qu'il soit chargé.
-     * @param extraSettleMs Temps en plus pour charger le menu
+     * @param settleMs Temps laissé au menu pour se charger
+     * @param patience Ticks d'attente après chaque clic
      * @return false si le menu ne s'ouvre pas ou se referme à chaque fois
      */
-    suspend fun openMenu(attempts: Int, extraSettleMs: Int = 0): Boolean {
+    suspend fun openMenu(attempts: Int, settleMs: Int = settings.timings.menuSettleMs, patience: Int = MENU_TICKS): Boolean {
         repeat(attempts) {
             waitForPlayer()
             if (game.menu?.isChest == false) closeMenu(CLOSE_MS)
-            if (chestMenu() == null) game.useItem()
-            if (waitUntil(MENU_TICKS) { chestMenu() != null }) {
-                waitMs(settings.timings.menuSettleMs + extraSettleMs)
+            if (chestMenu() == null) useItem()
+            if (waitUntil(patience) { chestMenu() != null }) {
+                waitMs(settleMs)
                 if (chestMenu() != null) return true
                 wait(10)
             } else {
@@ -273,6 +342,9 @@ class Controls(
 
         /** Attente d'un menu après un clic droit */
         private const val MENU_TICKS = 5 * TICKS_PER_SECOND
+
+        /** Le jeu met à jour le bloc visé une fois par tick */
+        private const val AIM_TICKS = 4
         private const val MAX_LOADING_TICKS = 30 * TICKS_PER_SECOND
         private const val MAX_PLAYER_TICKS = 2 * 60 * TICKS_PER_SECOND
 
@@ -292,5 +364,9 @@ class Controls(
         private const val TELEPORT_DISTANCE = 2.0
         private const val MOVED_DISTANCE = 8.0
         private const val FAR_DISTANCE = 50.0
+
+        /** Moins que cela en un tick : le joueur est arrêté */
+        private const val STILL_DISTANCE = 0.005
+        private const val MAX_SLIDE_TICKS = 3 * TICKS_PER_SECOND
     }
 }

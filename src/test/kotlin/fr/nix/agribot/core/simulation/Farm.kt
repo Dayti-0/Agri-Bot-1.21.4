@@ -8,6 +8,8 @@ import fr.nix.agribot.core.config.Secrets
 import fr.nix.agribot.core.config.Settings
 import fr.nix.agribot.core.config.Station
 import fr.nix.agribot.core.game.Item
+import fr.nix.agribot.core.game.Position
+import fr.nix.agribot.core.game.Spot
 import fr.nix.agribot.core.journal.Journal
 import org.junit.jupiter.api.Assertions.assertTrue
 import java.nio.file.Files
@@ -33,7 +35,10 @@ class Farm(
     val bot get() = core.bot
 
     private fun newCore() = AgriCore(folder, server, { kind, title, _, _ -> notices.add(kind to title) }, journal, clock, zone)
-        .also { core -> server.onMessage = { core.onMessage(it, fromPlayer = false) } }
+        .also { core ->
+            server.onMessage = { core.onMessage(it, fromPlayer = false) }
+            server.onUse = core::onUse
+        }
 
     /** Ferme et relance le jeu : seule la mémoire enregistrée reste */
     fun restartGame() {
@@ -83,10 +88,19 @@ class Farm(
 
     fun journalKeys(): List<String> = journal.entries.map { it.text.key }
 
+    /** Homes demandés par le bot, dans l'ordre */
+    fun homes(): List<String> = server.commands.filter { it.startsWith("home ") }.map { it.removePrefix("home ") }
+
     fun report(): String = "phase=${bot.phase} tâche=${bot.task} plan=${bot.plan} arrêt=${bot.stopReason} attention=${bot.attention}\n" +
         journal.entries.takeLast(25).joinToString("\n") { "${it.time.atZone(zone).toLocalTime()} ${it.level} ${it.text}" }
 
     companion object {
+        /** Onze pots de fleurs en U, dans l'ordre où un joueur les longe */
+        val HORSESHOE: List<Spot> = (2..8 step 2).map { Spot(200, 64, it) } + (202..206 step 2).map { Spot(it, 64, 10) } + (8 downTo 2 step 2).map { Spot(208, 64, it) }
+
+        /** Un home à l'entrée du U */
+        val HORSESHOE_HOME = Position(202.5, 64.0, 0.5)
+
         val TICK: Duration = Duration.ofMillis(50)
 
         fun seeds(count: Int = 64) = Item("wheat_seeds", count)

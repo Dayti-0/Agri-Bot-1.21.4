@@ -6,6 +6,7 @@ import fr.nix.agribot.core.game.Game
 import fr.nix.agribot.core.game.Items
 import fr.nix.agribot.core.game.Link
 import fr.nix.agribot.core.game.Position
+import fr.nix.agribot.core.game.Spot
 import fr.nix.agribot.core.game.countOf
 import fr.nix.agribot.core.game.slotOf
 import fr.nix.agribot.core.journal.Journal
@@ -45,6 +46,14 @@ class FarmWatcher(
         requested = settings().activeStations.find { it.equals(words[1].trim(), ignoreCase = true) }
         signals.teleported = false
         leave()
+    }
+
+    /** Clic droit du joueur sur un bloc : autour d'un même home, c'est ainsi que se reconnaît la station */
+    fun onUse(block: Spot) {
+        val stops = settings().stops
+        val clicked = stops.find { it.pot == block }?.name
+        val isElsewhere = game.terrain.potAt(block) != null && stops.any { it.name == station && it.pot != null }
+        if (clicked != station && (clicked != null || isElsewhere)) arriveAt(clicked)
     }
 
     /** À appeler à chaque tick quand le bot n'agit pas */

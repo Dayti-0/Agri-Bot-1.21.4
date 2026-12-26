@@ -1,0 +1,119 @@
+package fr.nix.agribot.core.bot
+
+import fr.nix.agribot.core.game.Position
+import fr.nix.agribot.core.game.Spot
+import fr.nix.agribot.core.game.Walk
+import fr.nix.agribot.core.walk.Body
+import fr.nix.agribot.core.walk.PathFinder
+import fr.nix.agribot.core.walk.aimPoints
+import fr.nix.agribot.core.walk.potCenter
+import kotlin.math.abs
+
+/** Va à pied d'une station à l'autre, avec les mêmes touches que le joueur. */
+class Walker(private val controls: Controls) {
+    private val game get() = controls.game
+
+    /**
+     * Se place à portée d'un pot et le regarde. Ne bouge pas s'il y est déjà : dans un petit U, tourner la tête suffit souvent.
+     * @return false si aucun chemin n'y mène
+     */
+    suspend fun reach(pot: Spot): Boolean {
+        if (game.terrain.potAt(pot) == null) return false
+        controls.waitForPlayer()
+        game.land()
+        // Cases d'où le pot s'est révélé caché, et cases où quelque chose a arrêté le joueur
+        val useless = mutableSetOf<Spot>()
+        val blocked = mutableSetOf<Spot>()
+        repeat(MAX_WALKS) {
+            controls.waitUntilStill()
+            val here = game.position ?: return false
+            if (isInReach(here, pot, REACH)) {
+                if (controls.aimAt(pot)) return true
+                useless.add(here.spot)
+            }
+            val path = findPath(here, pot, useless, blocked) ?: return false
+            follow(path)?.let(blocked::add)
+        }
+        return false
+    }
+
+    private suspend fun findPath(from: Position, pot: Spot, useless: Set<Spot>, blocked: Set<Spot>): List<Position>? {
+        val target = pot.potCenter
+        suspend fun find(overPots: Boolean) = PathFinder(game.terrain, overPots, blocked, rest = controls::nextTick).find(
+            start = from,
+            distance = { (it.flatDistanceTo(target) - COMFORTABLE_REACH).coerceAtLeast(0.0) },
+            isArrival = { it.spot !in useless && isInReach(it, pot, COMFORTABLE_REACH) },
+        )
+        return find(overPots = false) ?: find(overPots = true)
+    }
+
+    /** D'ici, le pot est assez près et bien visible, debout pour l'ouvrir comme accroupi pour semer */
+    private fun isInReach(feet: Position, pot: Spot, reach: Double): Boolean = listOf(Body.EYES, Body.CROUCHED_EYES).all { height ->
+        val eyes = feet.up(height)
+        eyes.distanceTo(pot.potCenter) <= reach && pot.aimPoints.any { game.terrain.firstBlock(eyes, it) == pot }
+    }
+
+    /** Suit un chemin. @return la case où quelque chose arrête le joueur, ou null s'il est arrivé */
+    private suspend fun follow(path: List<Position>): Spot? {
+        try {
+            for (point in path) if (!walkTo(point, isLast = point === path.last())) return game.position?.let { nextSpot(it, point) }
+            return null
+        } finally {
+            game.walk(null)
+            game.jump(false)
+        }
+    }
+
+    /** @return false si le joueur n'avance plus */
+    private suspend fun walkTo(point: Position, isLast: Boolean): Boolean {
+        var before = game.position ?: return false
+        var closest = Double.MAX_VALUE
+        var patience = STUCK_TICKS
+        while (true) {
+            val here = game.position ?: return false
+            val distance = here.flatDistanceTo(point)
+            // Il glisse encore un peu après avoir lâché la touche : la lâcher un peu avant
+            val isClose = distance <= if (isLast) maxOf(PRECISION, here.flatDistanceTo(before) * GLIDE) else CORNER
+            if (isClose && abs(here.y - point.y) < Body.STEP) return true
+            if (distance < closest - PROGRESS) {
+                closest = distance
+                patience = STUCK_TICKS
+            } else if (--patience == 0) return false
+
+            if (distance > PRECISION) game.lookAt(Position(point.x, game.eyes?.y ?: here.y, point.z))
+            game.walk(if (isClose) null else Walk.FORWARD)
+            game.jump(point.y > here.y + Body.STEP)
+            before = here
+            controls.nextStep()
+        }
+    }
+
+    /** Case suivante en direction d'un point */
+    private fun nextSpot(from: Position, to: Position): Spot {
+        val distance = from.flatDistanceTo(to)
+        if (distance < PRECISION) return to.spot
+        return (1..3).map { step ->
+            val part = step * 0.5 / distance
+            Position(from.x + (to.x - from.x) * part, from.y, from.z + (to.z - from.z) * part).spot
+        }.first { it != from.spot }
+    }
+
+    private companion object {
+        /** Un joueur atteint un bloc à 4,5 blocs de ses yeux */
+        const val REACH = 4.2
+
+        /** Quand il faut marcher de toute façon, s'approcher un peu plus */
+        const val COMFORTABLE_REACH = 3.5
+        const val MAX_WALKS = 6
+
+        const val STUCK_TICKS = TICKS_PER_SECOND
+        const val PROGRESS = 0.01
+        const val PRECISION = 0.1
+
+        /** Distance à laquelle tourner vers le point suivant */
+        const val CORNER = 0.35
+
+        /** Distance parcourue après avoir lâché la touche, en nombre de pas : 1,2 sur un sol ordinaire, plus la moitié du pas en cours */
+        const val GLIDE = 1.7
+    }
+}

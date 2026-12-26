@@ -8,14 +8,18 @@ import fr.nix.agribot.core.game.Items
 import fr.nix.agribot.core.game.Link
 import fr.nix.agribot.core.game.Menu
 import fr.nix.agribot.core.game.Position
+import fr.nix.agribot.core.game.Spot
+import fr.nix.agribot.core.game.Terrain
 import fr.nix.agribot.core.game.Walk
 import fr.nix.agribot.core.plant.Plant
 import fr.nix.agribot.core.plant.Plants
 import fr.nix.agribot.core.time.DailyWindow
+import fr.nix.agribot.core.walk.potCenter
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
+import kotlin.math.hypot
 
 /** Horloge avancée à la main. */
 class FakeClock(private var now: Instant, private val zone: ZoneId) : Clock() {
@@ -33,6 +37,7 @@ class FakeStation(private val world: FakeServer, var bucketsToFill: Int) {
     var plant: Plant? = null
     var harvests = 0
     var plantings = 0
+    var bucketsPoured = 0
     var dryMinutes = 0
     private var growth = 0.0
     private var lastUpdate: Instant = world.clock.instant()
@@ -56,6 +61,7 @@ class FakeStation(private val world: FakeServer, var bucketsToFill: Int) {
 
     fun pour() {
         update()
+        bucketsPoured++
         val now = world.clock.instant()
         val oneBucket = world.waterDuration.dividedBy(bucketsToFill.toLong())
         wetUntil = minOf(maxOf(wetUntil, now) + oneBucket, now + world.waterDuration)
@@ -77,8 +83,8 @@ class FakeStation(private val world: FakeServer, var bucketsToFill: Int) {
     }
 }
 
-/** Lieu atteint avec /home. */
-class FakePlace(val position: Position, val station: FakeStation? = null, val chest: Array<Item?>? = null)
+/** Lieu atteint avec /home. @param target Ce que le joueur regarde en arrivant */
+class FakePlace(val position: Position, val target: Position, val station: FakeStation? = null)
 
 /**
  * Serveur simulé, avec ses délais, ses refus et ses surprises.
@@ -109,8 +115,15 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
     /** Lieux sur un autre serveur du réseau : le joueur y passe ce nombre de ticks après l'annonce de la téléportation */
     val remotePlaces = mutableMapOf<String, Int>()
 
-    /** Raison de refuser d'ouvrir le menu d'un lieu */
+    /** Lieux et pots de fleurs où le serveur ignore les clics */
     var closedPlaces = mutableSetOf<String>()
+    val closedPots = mutableSetOf<Spot>()
+
+    /** Ticks pour recevoir les blocs autour du joueur après une téléportation */
+    var blocksDelay = 0
+
+    /** Le jeu verse le seau d'eau sans attendre le serveur, comme sur un bloc ordinaire. Pas sur un vrai pot de fleurs. */
+    var predictsWater = true
     var eauWorks = true
     var announcesFull = true
     var refusesHarvest = false
@@ -123,16 +136,23 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
     var afterHarvest: () -> Unit = {}
     var afterSowing: () -> Unit = {}
 
+    val world = FakeWorld()
     val places = LinkedHashMap<String, FakePlace>()
-    val stations: List<FakeStation> get() = places.values.mapNotNull { it.station }
+
+    /** Toutes les stations, par leur pot de fleurs */
+    val pots = LinkedHashMap<Spot, FakeStation>()
+    val stations: List<FakeStation> get() = pots.values.toList()
+    private val chests = mutableMapOf<Spot, Array<Item?>>()
 
     // ------------------------------------------------------------ observations
     val commands = mutableListOf<String>()
     val said = mutableListOf<String>()
     val visits = mutableListOf<String>()
     var connections = 0
+    var jumps = 0
     var keysHeld = mutableSetOf<String>()
     var onMessage: (String) -> Unit = {}
+    var onUse: (Spot) -> Unit = {}
 
     // ------------------------------------------------------------ vérité du serveur
     private enum class Zone { NONE, LOGIN, HUB, FARM }
@@ -147,9 +167,8 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
     private var serverSelected = 0
     var placeName: String? = null
         private set
-    private var serverPosition = SPAWN
 
-    private class ServerMenu(val kind: Kind, val slots: Array<Item?>) {
+    private class ServerMenu(val kind: Kind, val slots: Array<Item?>, val station: FakeStation? = null) {
         enum class Kind { STATION, CHEST, HUB }
     }
 
@@ -167,8 +186,20 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
     override var disconnectReason: String? = null
         private set
     override val playerName = "Fermier"
-    override var position: Position? = null
-        private set
+    val body = FakeBody(world)
+    private var isInWorld = false
+    private var look = Position(0.0, 0.0, 1.0)
+    private var walking: Walk? = null
+    private var isJumping = false
+    private var loadingTicks = 0
+
+    /** Yeux et regard au début du tick : c'est là que le jeu cherche le bloc visé */
+    private var aim: Pair<Position, Position>? = null
+    override val position: Position? get() = if (isInWorld) body.position else null
+    override val eyes: Position? get() = position?.up(if (isSneaking) 1.27 else 1.62)
+    override val terrain: Terrain get() = if (loadingTicks > 0) FakeWorld() else world
+    override val aimedBlock: Spot?
+        get() = aim?.let { (eyes, look) -> terrain.firstBlock(eyes, Position(eyes.x + look.x * REACH, eyes.y + look.y * REACH, eyes.z + look.z * REACH)) }
     override var selectedSlot = 0
         private set
     override var isSneaking = false
@@ -209,6 +240,23 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
         network.removeAll(due)
         due.filter { it.connection == connectionId }.forEach { it.action() }
         if (link != Link.OFFLINE && isDown()) kick("Le serveur redémarre")
+        if (loadingTicks > 0) loadingTicks--
+        aim = eyes?.let { it to look }
+        if (isInWorld) moveBody()
+    }
+
+    private fun moveBody() {
+        val flat = hypot(look.x, look.z)
+        val push = if (walking == null || flat < 1e-6) 0.0 else if (walking == Walk.FORWARD) 1 / flat else -1 / flat
+        body.tick(look.x * push, look.z * push, isJumping)
+    }
+
+    /** Le serveur place le joueur, tourné vers un point */
+    private fun put(position: Position, target: Position) {
+        isInWorld = true
+        body.put(position)
+        lookAt(target)
+        loadingTicks = blocksDelay
     }
 
     private fun isDown() = downtime.currentAt(clock.instant(), zone) != null
@@ -229,8 +277,9 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
 
     // ------------------------------------------------------------ préparation d'un scénario
     fun addStation(name: String, planted: Plant? = null, grownMinutes: Int = 0, bucketsToFill: Int = 8): FakeStation {
-        val station = FakeStation(this, bucketsToFill)
-        places[name] = FakePlace(Position(100.0 + places.size * 5, 64.0, 0.0), station = station)
+        val pot = Spot(100 + places.size * 5, FakeWorld.GROUND, 2)
+        val station = addPot(pot, bucketsToFill)
+        places[name] = FakePlace(Position(pot.x + 0.5, pot.y.toDouble(), 0.5), pot.potCenter, station)
         if (planted != null) {
             station.sow(planted)
             station.plantings = 0
@@ -242,15 +291,25 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
         return station
     }
 
+    /** Une station sans home à elle */
+    fun addPot(pot: Spot, bucketsToFill: Int = 8): FakeStation {
+        world.put(FakeBlock.POT, pot)
+        return FakeStation(this, bucketsToFill).also { pots[pot] = it }
+    }
+
     fun addChest(name: String, vararg items: Item, far: Boolean = true): Array<Item?> {
         val chest = arrayOfNulls<Item>(27)
         items.forEachIndexed { index, item -> chest[index] = item }
-        places[name] = FakePlace(Position(if (far) 900.0 else 90.0, 64.0, places.size * 5.0), chest = chest)
+        val home = Position(if (far) 900.5 else 90.5, 64.0, places.size * 5 + 0.5)
+        val target = home.copy(y = 65.5, z = home.z + 2)
+        world.put(FakeBlock.STONE, target.spot)
+        chests[target.spot] = chest
+        places[name] = FakePlace(home, target)
         return chest
     }
 
-    fun addPlace(name: String) {
-        places[name] = FakePlace(Position(0.0, 64.0, 200.0 + places.size))
+    fun addPlace(name: String, position: Position = Position(0.5, 64.0, 200.5 + places.size), target: Position = position.copy(y = 65.5, z = position.z + 5)) {
+        places[name] = FakePlace(position, target)
     }
 
     fun give(slot: Int, item: Item?) {
@@ -286,9 +345,8 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
     /** Un event emmène le joueur ailleurs */
     fun startEvent(announcement: String?) {
         if (announcement != null) message(announcement)
-        serverPosition = Position(5000.0, 80.0, 5000.0)
         placeName = null
-        toClient { position = serverPosition }
+        toClient { put(Position(5000.0, 64.0, 5000.0), SPAWN) }
     }
 
     fun solveCaptcha() {
@@ -350,7 +408,8 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
         clientMenu = null
         clientCursor = null
         clientInventory.fill(null)
-        position = null
+        isInWorld = false
+        aim = null
         isSneaking = false
         serverSneaking = false
         placeName = null
@@ -362,8 +421,7 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
         serverMenu = null
         serverCursor = null
         placeName = null
-        serverPosition = SPAWN
-        position = SPAWN
+        put(SPAWN, SPAWN.copy(y = SPAWN.y + 1.62, z = SPAWN.z + 5))
         serverInventory = arrayOfNulls(InventorySlots.SIZE)
         when (zone) {
             Zone.HUB -> {
@@ -379,7 +437,8 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
         clientMenu = null
         clientInventory.fill(null)
         link = Link.LOADING
-        position = null
+        isInWorld = false
+        aim = null
         later(30) {
             link = Link.ONLINE
             enter(zone)
@@ -426,10 +485,9 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
     }
 
     private fun arriveAt(name: String, place: FakePlace) {
-        serverPosition = place.position
         placeName = name
         if (place.station != null) visits.add(name)
-        toClient { position = place.position }
+        toClient { put(place.position, place.target) }
     }
 
     private fun fillBuckets() {
@@ -455,43 +513,80 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
     }
 
     override fun walk(direction: Walk?) {
+        walking = direction
         keysHeld.removeAll { it.startsWith("walk") }
         if (direction != null) keysHeld.add("walk $direction")
+    }
+
+    override fun jump(on: Boolean) {
+        if (on && !isJumping) jumps++
+        isJumping = on
+        if (on) keysHeld.add("jump") else keysHeld.remove("jump")
+    }
+
+    override fun land() {
+        body.isFlying = false
+    }
+
+    override fun lookAt(point: Position) {
+        val eyes = eyes ?: return
+        val distance = eyes.distanceTo(point)
+        if (distance > 1e-6) look = Position((point.x - eyes.x) / distance, (point.y - eyes.y) / distance, (point.z - eyes.z) / distance)
     }
 
     override fun releaseKeys() {
         sneak(false)
         walk(null)
+        jump(false)
     }
 
     override fun useItem() {
         if (link != Link.ONLINE) return
-        // Le client vide le seau sans attendre la réponse du serveur
-        if (clientInventory[selectedSlot]?.id == Items.WATER_BUCKET) useWaterBucket(clientInventory, selectedSlot)
+        if (predictsWater && clientInventory[selectedSlot]?.id == Items.WATER_BUCKET) useWaterBucket(clientInventory, selectedSlot)
         val slot = selectedSlot
-        toServer { useOnServer(slot) }
+        val block = aimedBlock
+        block?.let(onUse)
+        toServer { useOnServer(slot, block) }
     }
 
-    private fun useOnServer(slot: Int) {
+    private fun useOnServer(slot: Int, block: Spot?) {
         val held = serverInventory[slot]
         when {
             zoneOfPlayer == Zone.HUB -> if (held?.id == Items.COMPASS && isLoggedIn && !captcha) {
                 open(ServerMenu.Kind.HUB, arrayOfNulls<Item>(27).also { it[13] = Item(Items.NETHERITE_AXE, 1, 1) })
             }
             zoneOfPlayer != Zone.FARM -> Unit
-            placeName in closedPlaces -> sync()
-            else -> {
-                val place = places[placeName] ?: return sync()
-                place.chest?.let { return open(ServerMenu.Kind.CHEST, it) }
-                val station = place.station ?: return sync()
+            placeName in closedPlaces || block == null || block in closedPots -> sync()
+            block in chests -> open(ServerMenu.Kind.CHEST, chests.getValue(block))
+            block in pots -> {
+                val station = pots.getValue(block)
                 station.update()
                 when {
                     held?.id == Items.WATER_BUCKET -> pour(station, slot)
                     serverSneaking -> plant(station, slot)
-                    else -> open(ServerMenu.Kind.STATION, stationMenu(station))
+                    else -> open(ServerMenu.Kind.STATION, stationMenu(station), station)
                 }
             }
+            else -> useDecoration(block, slot)
         }
+    }
+
+    /** Un pot de fleurs ordinaire : la fleur en main y va, ou celle du pot revient au joueur */
+    private fun useDecoration(block: Spot, slot: Int) {
+        val pot = world.potAt(block)
+        val held = serverInventory[slot]
+        val flower = pot?.plant
+        if (pot != null && !(serverSneaking && held != null)) when {
+            held?.id in FLOWERS -> if (flower == null) {
+                world.fillPot(block, held?.id)
+                serverInventory[slot] = held?.minusOne()
+            }
+            flower != null -> {
+                world.fillPot(block, null)
+                store(serverInventory, Item(flower))
+            }
+        }
+        sync()
     }
 
     private fun pour(station: FakeStation, slot: Int) {
@@ -526,8 +621,8 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
         return slots
     }
 
-    private fun open(kind: ServerMenu.Kind, slots: Array<Item?>) {
-        serverMenu = ServerMenu(kind, slots)
+    private fun open(kind: ServerMenu.Kind, slots: Array<Item?>, station: FakeStation? = null) {
+        serverMenu = ServerMenu(kind, slots, station)
         sync()
     }
 
@@ -573,7 +668,7 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
             // Un menu de plugin refuse tous les déplacements
             ServerMenu.Kind.HUB -> if (menu.slots.getOrNull(slot)?.id == Items.NETHERITE_AXE) return transferTo(Zone.FARM)
             ServerMenu.Kind.STATION -> {
-                val station = places[placeName]?.station
+                val station = menu.station
                 if (station != null && !refusesHarvest && menu.slots.getOrNull(slot)?.id == Items.MELON) {
                     station.harvest()
                     menu.slots[slot] = null
@@ -587,6 +682,10 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
 
     companion object {
         val SPAWN = Position(0.0, 64.0, 0.0)
+
+        /** Distance à laquelle le joueur atteint un bloc */
+        const val REACH = 4.5
+        val FLOWERS = setOf("poppy", "dandelion", "wither_rose", "lily_of_the_valley")
 
         /** Le serveur empile aussi les seaux d'eau */
         const val BUCKET_STACK = 16
