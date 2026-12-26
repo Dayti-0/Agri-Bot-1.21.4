@@ -62,6 +62,13 @@ class FarmServer(private val texts: ServerTexts = ServerTexts()) {
     private var isLoggedIn = false
     private var isChangingServer = false
 
+    /** Donner au joueur qui s'identifie une carte à recopier. Repasser à false quand il l'a fait. */
+    var asksCaptcha = false
+        set(value) {
+            field = value
+            if (!value) player?.inventory?.setStack(0, ItemStack.EMPTY)
+        }
+
     /** Affaires du joueur sur le serveur de jeu, gardées quand il part */
     var farmInventory: List<ItemStack> = emptyList()
         private set
@@ -177,6 +184,7 @@ class FarmServer(private val texts: ServerTexts = ServerTexts()) {
     private fun logIn(player: ServerPlayerEntity, password: String) {
         isLoggedIn = password == PASSWORD
         tell(player, if (isLoggedIn) "Connexion réussie" else "Mauvais mot de passe")
+        if (asksCaptcha) player.inventory.setStack(0, ItemStack(Items.FILLED_MAP))
     }
 
     /** Renvoie le joueur au hub, comme quand le serveur de jeu redémarre */

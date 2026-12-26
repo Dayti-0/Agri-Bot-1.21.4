@@ -87,7 +87,7 @@ Le cœur ne produit que des `Msg` : une clé et des valeurs. L'interface les tra
 
 Le test d'endurance (`EnduranceTest`) fait vivre une ferme pendant six jours et déclenche des incidents au hasard : coupures, redémarrages, renvois au hub, events, captchas, menus qui ne s'ouvrent pas. À la fin, chaque récolte et chaque semis doit être compté exactement une fois.
 
-Le serveur local (`FarmServer`) imite l'identification, le hub et son menu, le passage d'un serveur à l'autre, les homes, les coffres et les stations. Il ne remplace pas un essai sur le vrai serveur : si celui-ci change ses menus ou ses messages, seul un essai le montrera.
+Le serveur local (`FarmServer`) imite l'identification, le captcha, le hub et son menu, le passage d'un serveur à l'autre, les homes, les coffres et les stations. Il ne remplace pas un essai sur le vrai serveur : si celui-ci change ses menus ou ses messages, seul un essai le montrera.
 
 Les captures d'écran des tests sont dans `build/run/*/screenshots`, et dans les fichiers de chaque « Build » sur GitHub.
 

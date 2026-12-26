@@ -26,7 +26,7 @@ Refonte complète. Les réglages et les statistiques de la version 1 sont repris
 - Une station qui échoue est d'abord réessayée sur place, sans quitter le serveur. Si elle finit par être sautée, le mod vous prévient.
 - Des déconnexions répétées espacent les retours du bot, qui vous prévient.
 - Un captcha est laissé au joueur : le bot l'appelle et attend, au lieu de se déconnecter pour l'éviter.
-- Les réponses automatiques sont désactivées au départ, commencent par `[auto]`, et ne répondent jamais à la question « tu es un bot ? ».
+- Les réponses automatiques sont désactivées au départ, sauf si la version 1 avait déjà une clé. Elles commencent par `[auto]`, et ne répondent jamais à la question « tu es un bot ? ».
 - Le bot prévient dix secondes avant de prendre la main, et ne sort jamais de lui-même le joueur d'un autre monde.
 - Les réglages sont enregistrés dès qu'ils changent.
 - Fabric API 0.119.4 et Fabric Language Kotlin 1.13.8 sont les versions minimales, vérifiées au lancement.

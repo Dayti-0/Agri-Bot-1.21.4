@@ -383,6 +383,26 @@ class FarmBotIncidentsTest {
     }
 
     @Test
+    fun `une pause tient encore quand le joueur quitte l'autre monde`() {
+        val farm = farm()
+        farm.bot.start()
+        farm.finishTour()
+        farm.skipToDeparture()
+        farm.server.joinByHand("autre.serveur.fr")
+        farm.runUntil("départ retenu", maxMinutes = 1) { farm.bot.attention != null }
+        farm.bot.pause()
+        farm.server.disconnect()
+        val connections = farm.server.connections
+        farm.tick(20 * 60)
+        assertEquals(Phase.PAUSED, farm.bot.phase)
+        assertEquals(connections, farm.server.connections)
+
+        farm.bot.resume()
+        farm.finishTour()
+        assertEquals(List(4) { 1 }, farm.server.stations.map { it.harvests }, farm.report())
+    }
+
+    @Test
     fun `previent avant de prendre la main sur un joueur deja en jeu`() {
         val farm = farm()
         farm.bot.start()
@@ -393,6 +413,19 @@ class FarmBotIncidentsTest {
         assertFalse(farm.bot.isActing)
         assertTrue(farm.notices.any { it.second.key == "agribot.notice.takeover" })
         farm.runUntil("départ", maxMinutes = 1) { farm.bot.isActing }
+    }
+
+    @Test
+    fun `n'attend pas la fin de l'annonce si le joueur est d'accord`() {
+        val farm = farm()
+        farm.bot.start()
+        farm.finishTour()
+        farm.skipToDeparture()
+        farm.server.joinByHand("play.test.fr")
+        farm.runUntil("annonce", maxMinutes = 1) { farm.notices.any { it.second.key == "agribot.notice.takeover" } }
+        farm.bot.leaveNow()
+        farm.tick(2)
+        assertTrue(farm.bot.isActing)
     }
 
     @Test

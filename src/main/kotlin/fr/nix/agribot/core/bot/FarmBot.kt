@@ -187,9 +187,9 @@ class FarmBot(
         stopReason = null
     }
 
-    /** N'attend pas la fin de la pause en cours */
+    /** Part sans attendre l'heure prévue, ni que le joueur soit libre */
     fun leaveNow() {
-        if (phase == Phase.WAITING || attention != null) hurry = true
+        if (phase == Phase.WAITING) hurry = true
         resume()
     }
 
@@ -350,15 +350,17 @@ class FarmBot(
         phase = Phase.WAITING
         if (joiner.isOnServer) {
             notifier.notify(NoticeKind.INFO, msg("agribot.notice.takeover"), msg("agribot.notice.takeover.text", TAKEOVER_SECONDS), callPlayer = true)
-            repeat(TAKEOVER_SECONDS * TICKS_PER_SECOND) {
-                if (controls.pauseRequested) throw Interruption.PauseRequested()
-                script.nextTick()
-            }
+            repeat(TAKEOVER_SECONDS * TICKS_PER_SECOND) { if (!hurry) nextTickUnlessPaused() }
         } else {
             attention = msg("agribot.attention.elsewhere")
             notifier.notify(NoticeKind.WARNING, msg("agribot.notice.ready"), msg("agribot.attention.elsewhere"), callPlayer = true)
-            while (!hurry && game.link != Link.OFFLINE && !joiner.isOnServer) script.nextTick()
+            while (!hurry && game.link != Link.OFFLINE && !joiner.isOnServer) nextTickUnlessPaused()
         }
+    }
+
+    private suspend fun nextTickUnlessPaused() {
+        script.nextTick()
+        if (controls.pauseRequested) throw Interruption.PauseRequested()
     }
 
     private suspend fun connect() {

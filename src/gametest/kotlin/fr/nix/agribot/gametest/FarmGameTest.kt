@@ -46,6 +46,7 @@ class FarmGameTest {
                 bindKey(it, "pause", PAUSE_KEY)
             }
             context.scenario("cycle-complet") { context.wholeCycle(server) }
+            context.scenario("captcha") { context.captchaIsForThePlayer(server) }
             context.scenario("coupure") { context.kickedInTheMiddle(server) }
             context.scenario("renvoi-au-hub") { context.sentToTheHub(server) }
             context.scenario("arriere-plan") { context.worksBehindThePauseMenu(server) }
@@ -142,6 +143,22 @@ class FarmGameTest {
             checkEquals(List(3) { FarmServer.BUCKETS_TO_FILL }, farm.stations.values.map { it.water }, "eau")
         }
         onClient { checkNothingHeld(it) }
+    }
+
+    /** Un captcha est pour le joueur : le bot l'appelle et ne touche à rien, puis se met au travail */
+    private fun ClientGameTestContext.captchaIsForThePlayer(server: TestDedicatedServerContext) = sessionWith(server) {
+        server.act { farm.asksCaptcha = true }
+        try {
+            waitFor({ core.bot.attention?.key == "agribot.attention.captcha" }, 600)
+            waitTicks(100)
+            photograph("bot-captcha")
+            server.act {
+                check(farm.player != null) { "le bot est parti au lieu d'attendre" }
+                checkEquals(listOf("login $PASSWORD"), farm.commands, "commandes reçues")
+            }
+        } finally {
+            server.act { farm.asksCaptcha = false }
+        }
     }
 
     /** Le serveur coupe la connexion en plein travail : le bot revient et finit, sans rien refaire */
