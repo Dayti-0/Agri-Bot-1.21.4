@@ -24,6 +24,7 @@ class PanelGameTest {
         context.scenario("clavier") { context.keyboardIsEnough() }
         context.scenario("stations") { context.stationsAreEdited() }
         context.scenario("statistiques") { context.resetNeedsConfirmation() }
+        context.scenario("journal") { context.reportIsCopied() }
         context.scenario("liste-des-serveurs") { context.buttonsInServerList() }
         context.scenario("boutons-ajoutes") { context.buttonsAreAddedOnce() }
         context.scenario("monde-solo") { context.panelInAWorld() }
@@ -97,6 +98,9 @@ class PanelGameTest {
         click("agribot.tab.connection")
         type("agribot.connection.password", "nouveau-mot")
         takeScreenshot("mot-de-passe")
+        click("agribot.button.reveal")
+        takeScreenshot("mot-de-passe-visible")
+        click("agribot.button.reveal")
         // Fermer le panneau garde aussi ce qui est tapé
         input.pressKey(GLFW.GLFW_KEY_ESCAPE)
         waitTicks(2)
@@ -167,6 +171,24 @@ class PanelGameTest {
         input.pressKey(GLFW.GLFW_KEY_ENTER)
         waitTicks(2)
         checkEquals(1, harvested(), "récoltes après Entrée")
+    }
+
+    /** Le rapport à coller dans un signalement arrive dans le presse-papiers, sans le mot de passe */
+    private fun ClientGameTestContext.reportIsCopied() {
+        onClient {
+            resetMod { it.copy(stations = listOf(Station("serre"))) }
+            core.journal.warn("Mot de passe refusé : $PASSWORD")
+        }
+        openPanel(Tab.JOURNAL)
+        click("agribot.journal.copy")
+        onClient { client ->
+            check(client.currentScreen!!.button(tr("agribot.journal.copied")) != null) { "le bouton doit confirmer la copie" }
+            val report = client.keyboard.clipboard
+            for (expected in listOf("Minecraft: ", "serre", NO_SERVER, "Mot de passe refusé"))
+                check(expected in report) { "$expected absent de :\n$report" }
+            check(PASSWORD !in report) { "le mot de passe est dans le rapport" }
+        }
+        takeScreenshot("rapport-copie")
     }
 
     private fun ClientGameTestContext.buttonsInServerList() {

@@ -64,5 +64,5 @@ abstract class Page(protected val panel: AgriScreen) {
 
     /** Bouton qui montre ou cache le contenu d'un champ secret */
     protected fun revealButton(field: Field) =
-        Button({ tr("agribot.button.reveal") }, Icon.SHOW, iconOnly = true) { field.isRevealed = !field.isRevealed }
+        Button({ tr("agribot.button.reveal") }, { if (field.isRevealed) Icon.HIDE else Icon.SHOW }, iconOnly = true) { field.isRevealed = !field.isRevealed }
 }

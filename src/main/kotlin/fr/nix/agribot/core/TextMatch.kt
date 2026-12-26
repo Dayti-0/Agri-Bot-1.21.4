@@ -14,11 +14,8 @@ object TextMatch {
 
     /**
      * Cherche une expression entière dans un texte : « téléporté » n'est pas trouvé dans « téléporter ».
-     * Une expression vide n'est jamais trouvée.
+     * Une expression vide n'est jamais trouvée. Les deux textes doivent déjà être passés par [normalize].
      */
-    fun containsPhrase(text: String, phrase: String): Boolean = containsNormalized(normalize(text), normalize(phrase))
-
-    /** Comme [containsPhrase], avec des textes déjà passés par [normalize] */
     fun containsNormalized(text: String, phrase: String): Boolean {
         if (phrase.isBlank()) return false
         var index = text.indexOf(phrase)

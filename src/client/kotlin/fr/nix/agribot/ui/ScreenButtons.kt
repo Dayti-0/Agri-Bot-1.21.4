@@ -50,7 +50,9 @@ class ScreenButtons(private val client: MinecraftClient, private val core: AgriC
         // Démarrer coupe la partie en cours : seulement depuis la liste des serveurs
         private val start = Button({ tr("agribot.button.start") }, Icon.PLAY, ButtonStyle.PRIMARY) { if (!bot.start()) openPanel(screen, Tab.HOME) }
         private val stop = Button({ tr("agribot.button.stop") }, Icon.STOP, ButtonStyle.DANGER) { bot.stop() }
-        private val pause = Button({ tr(if (bot.isPaused) "agribot.button.resume" else "agribot.button.pause") }, Icon.PAUSE) { if (bot.isPaused) bot.resume() else bot.pause() }
+        private val pause = Button({ tr(if (bot.isPaused) "agribot.button.resume" else "agribot.button.pause") }, { if (bot.isPaused) Icon.PLAY else Icon.PAUSE }) {
+            if (bot.isPaused) bot.resume() else bot.pause()
+        }
 
         /** De droite à gauche */
         val buttons = listOf(panel, start, stop, pause)

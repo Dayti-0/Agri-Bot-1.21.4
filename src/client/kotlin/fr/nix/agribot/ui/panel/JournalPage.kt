@@ -20,12 +20,13 @@ import net.minecraft.util.Util
 class JournalPage(panel: AgriScreen) : Page(panel) {
     private var onlyProblems = false
     private var copiedAt = 0L
+    private val isCopied: Boolean get() = core.clock.millis() - copiedAt < COPIED_MS
 
     override fun build() = column {
         val filter = Button({ tr(if (onlyProblems) "agribot.journal.show_all" else "agribot.journal.show_problems") }, Icon.WARNING, ButtonStyle.QUIET) { onlyProblems = !onlyProblems }
         card(tr("agribot.journal"), Icon.JOURNAL, action = filter) {
             buttons(
-                Button({ tr(if (core.clock.millis() - copiedAt < COPIED_MS) "agribot.journal.copied" else "agribot.journal.copy") }, Icon.COPY) { copyReport() }
+                Button({ tr(if (isCopied) "agribot.journal.copied" else "agribot.journal.copy") }, { if (isCopied) Icon.CHECK else Icon.COPY }) { copyReport() }
                     .tooltip(tr("agribot.journal.copy.hint")),
                 Button({ tr("agribot.button.open_folder") }, Icon.FOLDER) { Util.getOperatingSystem().open(core.folder) },
                 Button({ tr("agribot.journal.clear") }, Icon.TRASH) { core.journal.clear() },

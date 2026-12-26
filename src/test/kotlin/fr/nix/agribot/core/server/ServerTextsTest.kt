@@ -8,14 +8,16 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class ServerTextsTest {
+    private fun contains(text: String, phrase: String) = TextMatch.containsNormalized(TextMatch.normalize(text), TextMatch.normalize(phrase))
+
     @Test
     fun `compare les textes sans accents, majuscules ni forme d'apostrophe`() {
-        assertTrue(TextMatch.containsPhrase("Vous avez été TÉLÉPORTÉ au spawn", "téléporté"))
-        assertTrue(TextMatch.containsPhrase("déjà pleine d’eau !", "deja pleine d'eau"))
-        assertTrue(TextMatch.containsPhrase("[Event] C'est parti", "[event]"))
-        assertFalse(TextMatch.containsPhrase("Vous allez être téléporter", "téléporté"))
-        assertFalse(TextMatch.containsPhrase("texte", ""))
-        assertFalse(TextMatch.containsPhrase("texte", "  "))
+        assertTrue(contains("Vous avez été TÉLÉPORTÉ au spawn", "téléporté"))
+        assertTrue(contains("déjà pleine d’eau !", "deja pleine d'eau"))
+        assertTrue(contains("[Event] C'est parti", "[event]"))
+        assertFalse(contains("Vous allez être téléporter", "téléporté"))
+        assertFalse(contains("texte", ""))
+        assertFalse(contains("texte", "  "))
     }
 
     @Test

@@ -49,15 +49,21 @@ fun <T : net.minecraft.client.gui.widget.ClickableWidget> T.tooltip(text: String
 
 enum class ButtonStyle { PRIMARY, NORMAL, DANGER, QUIET }
 
-/** Bouton avec une icône, un texte, ou les deux. */
+/**
+ * Bouton avec une icône, un texte, ou les deux.
+ * @param currentIcon Relue à chaque image, comme le texte : elle peut suivre l'état de ce que le bouton commande
+ */
 class Button(
     label: () -> String,
-    private val icon: Icon? = null,
+    private val currentIcon: () -> Icon?,
     private val style: ButtonStyle = ButtonStyle.NORMAL,
     private val iconOnly: Boolean = false,
     enabled: () -> Boolean = { true },
     private val action: () -> Unit,
 ) : Control(label, enabled) {
+
+    constructor(label: () -> String, icon: Icon? = null, style: ButtonStyle = ButtonStyle.NORMAL, iconOnly: Boolean = false, enabled: () -> Boolean = { true }, action: () -> Unit) :
+        this(label, { icon }, style, iconOnly, enabled, action)
 
     init {
         // Un bouton sans texte a besoin d'une explication
@@ -66,7 +72,7 @@ class Button(
 
     override fun preferredWidth(painter: Painter): Int {
         if (iconOnly) return HEIGHT
-        val iconWidth = if (icon != null) Icon.SIZE + ICON_GAP else 0
+        val iconWidth = if (currentIcon() != null) Icon.SIZE + ICON_GAP else 0
         return painter.width(label()) + iconWidth + 2 * PADDING
     }
 
@@ -83,6 +89,7 @@ class Button(
         if (active) p.box(x, y, width, height, fill, if (style == ButtonStyle.NORMAL) Theme.FIELD_BORDER else fill)
         else if (style != ButtonStyle.QUIET) p.box(x, y, width, height, Theme.CARD, Theme.CARD_BORDER)
 
+        val icon = currentIcon()
         val textColor = if (active) color else Theme.TEXT_FAINT
         val text = if (iconOnly) "" else p.flow.clip(label(), width - 2 * TIGHT_PADDING - if (icon != null) Icon.SIZE + ICON_GAP else 0)
         val textWidth = p.width(text)
