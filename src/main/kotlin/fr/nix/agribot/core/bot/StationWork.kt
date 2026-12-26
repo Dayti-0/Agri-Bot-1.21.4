@@ -76,6 +76,7 @@ class StationWork(
         }
         val crop = collect()
         controls.closeMenu()
+        if (crop == Crop.HARVESTED || crop == Crop.UNSURE) confirmSowing(plant, station)
         if (crop == Crop.HARVESTED) harvested(station, visit)
         val unanswered = ledger.station(station).sowingAt
         sow(plant, station, crop, visit)
@@ -132,6 +133,14 @@ class StationWork(
         stats.planted(plant)
         ledger.planted(station, plant.id, at)
         visit.planted = plant
+    }
+
+    /** Des fruits prouvent que le dernier semis, resté sans réponse à cause d'une coupure, avait réussi */
+    private fun confirmSowing(plant: Plant, station: String) {
+        val record = ledger.station(station)
+        if (record.sowingAt == 0L || record.isPlanted) return
+        stats.planted(plant)
+        ledger.planted(station, plant.id, record.sowingAt)
     }
 
     /** Clique sur la récolte, s'il y en a une, jusqu'à ce qu'elle disparaisse du menu ouvert */
