@@ -45,7 +45,7 @@ class Controls(
         set(value) {
             field = value
             isTraveling = false
-            arrivals = game.arrivals
+            noticeArrival()
         }
 
     /** Le joueur veut reprendre la main */
@@ -57,14 +57,25 @@ class Controls(
 
     // Un home peut être sur un autre serveur du réseau : pendant une téléportation, en changer est normal
     private var isTraveling = false
+
+    // Dernière arrivée remarquée sur un serveur, et temps passé depuis
     private var arrivals = 0
+    private var ticksHere = 0
 
     // Certains serveurs ne confirment pas les téléportations : ne l'exiger que si celui-ci le fait
     private var serverConfirmsTeleports = false
 
     suspend fun nextTick() {
         script.nextTick()
+        ticksHere++
         if (watch != Watch.NOTHING) checkSurroundings()
+        noticeArrival()
+    }
+
+    private fun noticeArrival() {
+        if (game.arrivals == arrivals) return
+        arrivals = game.arrivals
+        ticksHere = 0
     }
 
     private suspend fun checkSurroundings() {
@@ -102,6 +113,14 @@ class Controls(
 
     /** La boussole du menu des serveurs n'existe qu'au hub */
     fun hasCompass(): Boolean = game.inventory.slotOf(Items.COMPASS, InventorySlots.HOTBAR) != null
+
+    /**
+     * L'inventaire arrive un peu après le joueur : à attendre avant de compter ses affaires.
+     * À la ferme, s'assure aussi que ce n'est pas celui du hub.
+     */
+    suspend fun waitForInventory() {
+        while (ticksHere < INVENTORY_TICKS || watch == Watch.FARM && hasCompass()) nextTick()
+    }
 
     suspend fun wait(ticks: Int) = repeat(ticks) { nextTick() }
 
@@ -150,8 +169,9 @@ class Controls(
             moved(FAR_DISTANCE) -> timings.farTeleportExtraMs
             else -> SETTLE_MS
         })
+        // Le home était peut-être sur un autre serveur
+        waitForInventory()
         anchor = game.position
-        arrivals = game.arrivals
         isTraveling = false
         return confirmed || !serverConfirmsTeleports
     }
@@ -256,6 +276,7 @@ class Controls(
 
         /** Après un changement de serveur imprévu : le temps de voir la boussole du hub, ou l'annonce d'un event */
         private const val SENT_AWAY_TICKS = 4 * TICKS_PER_SECOND
+        private const val INVENTORY_TICKS = 2 * TICKS_PER_SECOND
 
         /** Après une téléportation proche : le temps de recevoir l'inventaire et les blocs autour */
         private const val SETTLE_MS = 250

@@ -5,7 +5,6 @@ import fr.nix.agribot.core.plant.PlantPrice
 import fr.nix.agribot.core.storage.JsonStore
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -99,18 +98,6 @@ class SettingsTest {
         assertEquals(300, load("""{"crop": {"waterMinutes": 10}}""").crop.waterMinutes)
         assertEquals(620, load("""{"crop": {"waterMinutes": 650}}""").crop.waterMinutes)
         assertEquals(720, load("""{"crop": {"waterMinutes": 9999}}""").crop.waterMinutes)
-    }
-
-    @Test
-    fun `boost tape au clavier`() {
-        assertEquals(29.5f, parseBoost("29,5"))
-        assertEquals(29f, parseBoost(" 29 % "))
-        assertEquals(0f, parseBoost("-3"))
-        assertEquals(1000f, parseBoost("99999"))
-        assertNull(parseBoost("abc"))
-        assertNull(parseBoost("NaN"))
-        assertEquals("29", formatBoost(29f))
-        assertEquals("29.5", formatBoost(29.5f))
     }
 
     @Test

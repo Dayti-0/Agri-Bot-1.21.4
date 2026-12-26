@@ -1,8 +1,6 @@
 package fr.nix.agribot.ui.panel
 
 import fr.nix.agribot.core.config.Settings
-import fr.nix.agribot.core.config.formatBoost
-import fr.nix.agribot.core.config.parseBoost
 import fr.nix.agribot.core.plant.Plant
 import fr.nix.agribot.core.plant.PlantPrice
 import fr.nix.agribot.core.plant.Plants
@@ -41,11 +39,11 @@ class CropPage(panel: AgriScreen) : Page(panel) {
         plants()
     }
 
-    private fun boostField() = Field(tr("agribot.crop.boost"), { formatBoost(settings.crop.boost) }, 6) { text ->
-        val boost = parseBoost(text)
+    private fun boostField() = Field(tr("agribot.crop.boost"), { Numbers.format(settings.crop.boost.toDouble(), 2) }, 6) { text ->
+        val boost = Numbers.parse(text.trim().removeSuffix("%"))?.toFloat()?.takeIf { it <= Settings.MAX_BOOST }
         if (boost != null) edit { it.copy(crop = it.crop.copy(boost = boost)) }
         boost != null
-    }
+    }.tooltip(tr("agribot.field.range", 0, Settings.MAX_BOOST.toInt()))
 
     // ------------------------------------------------------------ plante choisie
 

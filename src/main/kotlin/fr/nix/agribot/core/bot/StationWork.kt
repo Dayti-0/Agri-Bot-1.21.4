@@ -61,9 +61,10 @@ class StationWork(
      */
     suspend fun harvest(station: String, first: Boolean, visit: Visit = Visit()) {
         val plant = controls.settings.plant
-        seeds.prepare(plant)
+        seeds.restock(plant)
         arrive(station, first)
-        seeds.select(plant)
+        // Une fois sur place seulement : pendant une arrivée un peu longue, l'inventaire peut sembler vide
+        seeds.hold(plant)
         controls.wait(2)
 
         report(msg("agribot.task.harvest", station))

@@ -16,15 +16,19 @@ class Seeds(private val controls: Controls, private val journal: Journal, privat
 
     fun count(plant: Plant): Int = game.inventory.countOf(plant.seed)
 
-    /** Met des graines dans la barre d'objets. */
-    suspend fun prepare(plant: Plant) {
-        if (controls.bringToHotbar(plant.seed)) return
-        if (count(plant) > 0) throw BotFailure(msg("agribot.error.hotbar_full"), fatal = true)
-
+    /** Passe par le coffre à graines, s'il y en a un et que le joueur n'a plus de graines. */
+    suspend fun restock(plant: Plant) {
         val home = controls.settings.homes.seeds
-        if (home.isBlank()) throw BotFailure(msg("agribot.error.no_seeds", plant.name), fatal = true)
-        fetch(home, plant)
-        if (!controls.bringToHotbar(plant.seed)) throw BotFailure(msg("agribot.error.hotbar_full"), fatal = true)
+        if (home.isNotBlank() && count(plant) == 0) fetch(home, plant)
+    }
+
+    /** Prend des graines en main. */
+    suspend fun hold(plant: Plant) {
+        if (!controls.bringToHotbar(plant.seed)) {
+            val problem = if (count(plant) == 0) msg("agribot.error.no_seeds", plant.name) else msg("agribot.error.hotbar_full")
+            throw BotFailure(problem, fatal = true)
+        }
+        select(plant)
     }
 
     fun select(plant: Plant) {

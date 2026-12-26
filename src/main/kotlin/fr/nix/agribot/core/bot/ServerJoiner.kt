@@ -64,7 +64,13 @@ class ServerJoiner(
             report(msg("agribot.task.login"))
             game.command("login ${secrets().password}")
         }
+        settle()
+    }
+
+    /** Certains réseaux changent le joueur de serveur dès qu'il est identifié */
+    private suspend fun settle() {
         controls.wait(LOGIN_TICKS)
+        controls.waitForInventory()
     }
 
     /** Seul le joueur peut répondre à un captcha : le bot attend qu'il l'ait fait. */
@@ -80,7 +86,7 @@ class ServerJoiner(
         }
         onCaptcha(false)
         journal.info("agribot.log.captcha_solved")
-        controls.wait(LOGIN_TICKS)
+        settle()
     }
 
     private fun hasCaptcha(): Boolean = game.inventory.slotOf(Items.FILLED_MAP) != null

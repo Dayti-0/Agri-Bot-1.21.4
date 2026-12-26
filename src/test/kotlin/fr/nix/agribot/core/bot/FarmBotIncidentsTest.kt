@@ -155,6 +155,56 @@ class FarmBotIncidentsTest {
     }
 
     @Test
+    fun `espace ses retours quand le serveur de jeu renvoie sans cesse au hub`() {
+        for (stay in listOf(100, 200)) {
+            val farm = farm()
+            farm.bot.start()
+            var returns = 0
+            farm.forAnHour(afterTicksAtFarm = stay) {
+                farm.server.sendToHub()
+                returns++
+            }
+            assertTrue(returns in 5..15) { "$returns retours en une heure\n${farm.report()}" }
+            farm.finishTour()
+            assertEquals(List(4) { 1 }, farm.server.stations.map { it.plantings }, farm.report())
+        }
+    }
+
+    @Test
+    fun `espace ses retours et previent le joueur quand le serveur l'expulse sans cesse`() {
+        val farm = farm()
+        farm.bot.start()
+        // Le bot vient de se mettre au travail
+        farm.forAnHour(afterTicksAtFarm = 200) { farm.server.kick("Kicked for flying") }
+        // 2, 4, 8 puis 10 min entre deux essais
+        assertTrue(farm.server.connections in 7..8) { "${farm.server.connections} connexions en une heure\n${farm.report()}" }
+        assertEquals(1, farm.notices.count { it.second.key == "agribot.notice.error" })
+        farm.finishTour()
+        assertEquals(List(4) { 1 }, farm.server.stations.map { it.plantings }, farm.report())
+    }
+
+    private fun Farm.forAnHour(afterTicksAtFarm: Int, trouble: () -> Unit) {
+        var stay = 0
+        repeat(20 * 60 * 60) {
+            stay = if (server.isAtFarm) stay + 1 else 0
+            if (stay == afterTicksAtFarm) trouble()
+            tick()
+        }
+    }
+
+    @Test
+    fun `passe par un serveur d'identification, meme lent a envoyer le joueur au hub`() {
+        for (ticks in listOf(0, 20, 38, 60, 100, 200)) {
+            val farm = farm()
+            farm.server.loginServer = ticks
+            farm.bot.start()
+            farm.finishTour()
+            assertEquals(List(4) { 1 }, farm.server.stations.map { it.plantings }, "$ticks ticks\n${farm.report()}")
+            assertEquals(1, farm.server.connections)
+        }
+    }
+
+    @Test
     fun `une station recoltee qui refuse la graine est retentee, sans inventer de recolte`() {
         val farm = farmToHarvest()
         farm.server.afterHarvest = { if (farm.server.placeName == "st1") farm.server.closedPlaces += "st1" }

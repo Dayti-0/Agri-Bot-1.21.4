@@ -60,13 +60,11 @@ fun ClientGameTestContext.scenario(name: String, test: () -> Unit) {
     onClient { core.bot.stop() }
 }
 
-/** Termine une série de tests au menu principal, comme l'exige Fabric, et dit lesquels ont échoué */
+/** Termine au menu principal, comme l'exige Fabric, et dit quels tests ont échoué */
 fun ClientGameTestContext.endOfScenarios() {
     setScreen { TitleScreen() }
     waitTicks(2)
-    val failed = failures.toList()
-    failures.clear()
-    check(failed.isEmpty()) { "Tests en échec :\n${failed.joinToString("\n")}" }
+    check(failures.isEmpty()) { "Tests en échec :\n${failures.joinToString("\n")}" }
 }
 
 /** Repart de réglages neufs, qui ne mènent à aucun serveur */

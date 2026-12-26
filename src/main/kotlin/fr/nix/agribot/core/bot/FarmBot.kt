@@ -113,6 +113,7 @@ class FarmBot(
     private var errors = 0
     private var stationFailures = 0
     private var skippedInARow = 0
+    private var sentAwayInARow = 0
 
     /**
      * Démarre le bot.
@@ -141,6 +142,7 @@ class FarmBot(
         errors = 0
         stationFailures = 0
         skippedInARow = 0
+        sentAwayInARow = 0
         val departure = clock.instant() + Duration.ofMinutes(delayMinutes.toLong())
         journal.info("agribot.log.started", settings().activeStations.size, settings().plant.name)
         ledger.setRunning(true)
@@ -388,6 +390,7 @@ class FarmBot(
         val session = checkNotNull(session)
         journal.info("agribot.log.session", work(session.work), session.queue.size)
 
+        controls.waitForInventory()
         buckets.prepare(clock.instant())
         var first = true
         while (true) {
@@ -413,6 +416,7 @@ class FarmBot(
             session.finished(station, visit)
             stationFailures = 0
             skippedInARow = 0
+            sentAwayInARow = 0
             errors = 0
             return true
         } catch (e: StationFailure) {
@@ -489,6 +493,8 @@ class FarmBot(
             // La suite se passe dans waitWhilePaused
             is Interruption.PauseRequested -> Unit
             is Interruption.SentAway -> {
+                // Le serveur de jeu ne garde personne : y retourner aussitôt ne servirait à rien
+                if (++sentAwayInARow >= MAX_SENT_AWAY_IN_A_ROW) return recover(msg("agribot.error.sent_away"))
                 journal.warn("agribot.log.sent_away")
                 leave()
             }
@@ -504,7 +510,8 @@ class FarmBot(
     }
 
     private fun disconnected(reason: String) {
-        journal.warn("agribot.log.disconnected", reason.ifBlank { msg("agribot.log.no_reason") })
+        val cause = reason.ifBlank { msg("agribot.log.no_reason") }
+        journal.warn("agribot.log.disconnected", cause)
         val wasConnecting = phase == Phase.CONNECTING
         when (DisconnectCause.of(reason)) {
             DisconnectCause.REFUSED -> return shutDown(msg("agribot.error.refused", reason))
@@ -514,8 +521,8 @@ class FarmBot(
             }
             DisconnectCause.TEMPORARY -> disconnect()
         }
-        if (wasConnecting) retryConnection(msg("agribot.error.connection", reason.ifBlank { msg("agribot.log.no_reason") }))
-        else waitUntil(clock.instant() + Duration.ofSeconds(settings().schedule.reconnectPauseSeconds.toLong()), WaitReason.DISCONNECTED)
+        if (wasConnecting) retryConnection(msg("agribot.error.connection", cause))
+        else retryWork(settings().schedule.reconnectPauseSeconds, WaitReason.DISCONNECTED, msg("agribot.log.disconnected", cause))
     }
 
     /** Déconnecte le bot et réessaie plus tard, en attendant de plus en plus longtemps. */
@@ -523,11 +530,16 @@ class FarmBot(
         journal.error("agribot.log.error", cause)
         val wasConnecting = phase == Phase.CONNECTING
         disconnect()
-        if (wasConnecting) return retryConnection(cause)
+        if (wasConnecting) retryConnection(cause)
+        else retryWork(settings().limits.errorRetrySeconds, WaitReason.ERROR, cause)
+    }
+
+    /** @param pause Attente après un premier incident. Elle s'allonge tant que le bot n'a pu s'occuper d'aucune station. */
+    private fun retryWork(pause: Int, reason: WaitReason, cause: Msg) {
         errors++
         if (errors == ERRORS_BEFORE_ALERT) notifier.notify(NoticeKind.ERROR, msg("agribot.notice.error"), cause, callPlayer = true)
-        val delay = RetryPolicy.errorDelaySeconds(settings().limits.errorRetrySeconds, errors)
-        waitUntil(clock.instant() + Duration.ofSeconds(delay.toLong()), WaitReason.ERROR, cause)
+        val delay = RetryPolicy.errorDelaySeconds(pause, errors)
+        waitUntil(clock.instant() + Duration.ofSeconds(delay.toLong()), reason, cause)
     }
 
     private fun retryConnection(cause: Msg) {
@@ -605,6 +617,7 @@ class FarmBot(
         const val TAKEOVER_SECONDS = 10
 
         const val MAX_SKIPPED_IN_A_ROW = 3
+        const val MAX_SENT_AWAY_IN_A_ROW = 3
 
         /** Un incident isolé se règle tout seul : ne déranger le joueur que s'il se répète */
         const val ERRORS_BEFORE_ALERT = 3

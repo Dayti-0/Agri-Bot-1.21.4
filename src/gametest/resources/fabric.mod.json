@@ -7,11 +7,7 @@
 	"entrypoints": {
 		"fabric-client-gametest": [
 			{
-				"value": "fr.nix.agribot.gametest.PanelGameTest",
-				"adapter": "kotlin"
-			},
-			{
-				"value": "fr.nix.agribot.gametest.FarmGameTest",
+				"value": "fr.nix.agribot.gametest.AgriBotGameTest",
 				"adapter": "kotlin"
 			}
 		]

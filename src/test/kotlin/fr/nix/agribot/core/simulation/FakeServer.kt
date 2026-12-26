@@ -99,6 +99,9 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
     var downtime = DailyWindow(5 * 60 + 50, 6 * 60 + 35)
     var captcha = false
     var hasHub = true
+
+    /** Ticks avant de passer au hub depuis un serveur réservé à l'identification, null s'il n'y en a pas */
+    var loginServer: Int? = null
     var confirmsTeleports = true
     var teleportWarmup = 10
     var refusesConnection: String? = null
@@ -321,7 +324,7 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
             } else {
                 link = Link.ONLINE
                 isLoggedIn = false
-                enter(if (hasHub) Zone.HUB else Zone.FARM)
+                enter(if (loginServer != null) Zone.LOGIN else if (hasHub) Zone.HUB else Zone.FARM)
                 sync()
             }
         }
@@ -365,7 +368,7 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
                 if (captcha) serverInventory[0] = Item(Items.FILLED_MAP, 1, 64)
             }
             Zone.FARM -> farmInventory.copyInto(serverInventory)
-            else -> Unit
+            Zone.LOGIN, Zone.NONE -> Unit
         }
     }
 
@@ -393,6 +396,7 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
         if (name == "login") {
             isLoggedIn = argument == password
             message(if (isLoggedIn) "Connexion réussie" else "Mauvais mot de passe")
+            if (isLoggedIn && zoneOfPlayer == Zone.LOGIN) later(loginServer ?: 0) { transferTo(Zone.HUB) }
             return
         }
         if (!isLoggedIn || captcha) return message("Connecte-toi avec /login")

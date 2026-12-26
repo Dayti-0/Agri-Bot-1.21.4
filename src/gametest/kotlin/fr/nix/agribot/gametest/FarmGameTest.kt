@@ -10,7 +10,6 @@ import fr.nix.agribot.core.config.Station
 import fr.nix.agribot.core.farm.WaitReason
 import fr.nix.agribot.core.game.Click
 import fr.nix.agribot.core.game.Link
-import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestDedicatedServerContext
 import net.minecraft.client.MinecraftClient
@@ -20,12 +19,11 @@ import net.minecraft.server.MinecraftServer
 import net.minecraft.text.Text
 
 /** Le bot travaille pour de vrai sur un serveur Minecraft local, voir [FarmServer]. */
-class FarmGameTest : FabricClientGameTest {
+class FarmGameTest {
     private val farm = FarmServer()
     private val names = listOf("station1", "station2", "station3")
 
-    override fun runTest(context: ClientGameTestContext) {
-        context.useLanguage("fr_fr")
+    fun play(context: ClientGameTestContext) {
         context.resize(1280, 720, 2)
         context.worldBuilder().createServer().use { server ->
             server.act {
@@ -42,7 +40,6 @@ class FarmGameTest : FabricClientGameTest {
             context.scenario("arriere-plan") { context.worksBehindThePauseMenu(server) }
             context.scenario("assistant") { context.assistantOnlyWatches(server) }
         }
-        context.endOfScenarios()
     }
 
     /** Les délais d'origine du mod, sauf la reconnexion : l'horloge n'avance pas aussi vite que les ticks du test */

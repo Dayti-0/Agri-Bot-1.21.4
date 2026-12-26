@@ -5,7 +5,6 @@ import fr.nix.agribot.core.config.Station
 import fr.nix.agribot.ui.kit.tr
 import fr.nix.agribot.ui.panel.AgriScreen
 import fr.nix.agribot.ui.panel.Tab
-import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext
 import net.minecraft.client.gui.screen.GameMenuScreen
 import net.minecraft.client.gui.screen.TitleScreen
@@ -13,9 +12,8 @@ import net.minecraft.client.gui.screen.multiplayer.MultiplayerScreen
 import org.lwjgl.glfw.GLFW
 
 /** Le panneau dans le vrai client, utilisé à la souris et au clavier. */
-class PanelGameTest : FabricClientGameTest {
-    override fun runTest(context: ClientGameTestContext) {
-        context.onClient { resetMod() }
+class PanelGameTest {
+    fun play(context: ClientGameTestContext) {
         context.scenario("anglais") { context.everyPageFits("en", photos = false) }
         context.useLanguage("fr_fr")
         context.scenario("pages") { context.everyPageFits("fr", photos = true) }
@@ -25,7 +23,6 @@ class PanelGameTest : FabricClientGameTest {
         context.scenario("statistiques") { context.resetNeedsConfirmation() }
         context.scenario("liste-des-serveurs") { context.buttonsInServerList() }
         context.scenario("monde-solo") { context.panelInAWorld() }
-        context.endOfScenarios()
     }
 
     /** Chaque page à chaque taille : rien ne se chevauche, rien ne dépasse, tout est traduit */
@@ -81,11 +78,17 @@ class PanelGameTest : FabricClientGameTest {
         type("agribot.crop.boost", "31,5")
         input.pressKey(GLFW.GLFW_KEY_ENTER)
         onClient { checkEquals(31.5f, settings().crop.boost, "boost") }
-        type("agribot.crop.boost", "beaucoup")
+        // Passer d'un champ à l'autre, puis revenir au premier
+        type("agribot.crop.cost", "1 000,5")
+        type("agribot.crop.boost", "trop")
+        onClient { checkEquals(1000.5, settings().plant.cost, "prix des graines") }
         input.pressKey(GLFW.GLFW_KEY_ENTER)
         waitTick()
         takeScreenshot("valeur-impossible")
-        onClient { checkEquals(31.5f, settings().crop.boost, "boost après une valeur impossible") }
+        onClient {
+            checkEquals("trop", it.currentScreen!!.field(tr("agribot.crop.boost"))!!.text, "texte du champ")
+            checkEquals(31.5f, settings().crop.boost, "boost après une valeur impossible")
+        }
 
         click("agribot.tab.connection")
         type("agribot.connection.password", "nouveau-mot")

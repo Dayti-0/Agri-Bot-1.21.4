@@ -115,12 +115,3 @@ fun Settings.repaired(repairs: MutableList<String>): Settings {
         prices = validPrices,
     )
 }
-
-/** Lit un boost tapé au clavier (« 29 », « 29.5 » ou « 29,5 »), limité à 0-1000 %. Null si ce n'est pas un nombre. */
-fun parseBoost(text: String): Float? {
-    val boost = text.trim().removeSuffix("%").trim().replace(',', '.').toFloatOrNull() ?: return null
-    return if (boost.isFinite()) boost.coerceIn(0f, Settings.MAX_BOOST) else null
-}
-
-/** 29.0 -> "29", 29.5 -> "29.5" */
-fun formatBoost(boost: Float): String = if (boost % 1f == 0f) boost.toInt().toString() else boost.toString()

@@ -148,7 +148,7 @@ class ScrollArea : AbstractParentElement(), Drawable, Selectable {
 
     override fun setFocused(focused: Element?) {
         // Le jeu active ce qui vient d'être cliqué, même si le clic a refait la page : l'ancien bouton n'y est plus
-        if (focused != null && focused !in elements) return
+        if (focused != null && focused !in elements || focused === this.focused) return
         super.setFocused(focused)
         if (focused is ClickableWidget) reveal(focused)
     }
