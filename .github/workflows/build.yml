@@ -35,6 +35,12 @@ jobs:
       - name: Empreinte du mod
         run: sha256sum build/libs/*.jar
 
+      - name: Contenu du mod (temporaire)
+        run: |
+          echo "MODJAR"
+          base64 -w 4000 build/libs/agribot-2.0.0.jar | sed 's/^/B64 /'
+          echo "FINMODJAR"
+
       - uses: actions/upload-artifact@v7
         with:
           name: agribot
@@ -58,9 +64,43 @@ jobs:
       - name: Lancer le jeu avec le mod compilé
         run: ./gradlew runProductionGameTest
 
+      - name: Captures (temporaire)
+        if: always()
+        run: |
+          sudo apt-get install -y -qq imagemagick >/dev/null 2>&1 || true
+          for f in $(find build/run/productionGameTest/screenshots -name '*.png' | sort); do
+            case "$f" in
+              *-options-*|*-home-*|*attente*|*bot-*|*a-la-main*|*touche*|*liste-des-serveurs*|*reglage-manquant*|*echec*) convert "$f" -resize '1600x1600>' -quality 85 /tmp/c.jpg ;;
+              *) continue ;;
+            esac
+            echo "CAPTURE $(basename "$f" .png)"
+            base64 -w 4000 /tmp/c.jpg | sed 's/^/B64 /'
+            echo "FINCAPTURE"
+          done
+
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: captures
           path: build/run/productionGameTest/screenshots
           if-no-files-found: ignore
+
+  latest:
+    name: Avec les dernières versions de Fabric (temporaire)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
+      - name: Lancer le jeu
+        run: |
+          sed -i 's/^loader_version=.*/loader_version=0.20.1/' gradle.properties
+          sed -i 's#productionMods "net.fabricmc:fabric-language-kotlin:.*"#productionMods "net.fabricmc:fabric-language-kotlin:1.14.4+kotlin.2.5.0"#' build.gradle
+          git diff
+          ./gradlew runProductionGameTest
