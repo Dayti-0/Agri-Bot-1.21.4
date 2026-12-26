@@ -35,12 +35,6 @@ jobs:
       - name: Empreinte du mod
         run: sha256sum build/libs/*.jar
 
-      - name: Contenu du mod (temporaire)
-        run: |
-          echo "MODJAR"
-          base64 -w 4000 build/libs/agribot-2.0.1.jar | sed 's/^/B64 /'
-          echo "FINMODJAR"
-
       - uses: actions/upload-artifact@v7
         with:
           name: agribot
@@ -64,43 +58,9 @@ jobs:
       - name: Lancer le jeu avec le mod compilé
         run: ./gradlew runProductionGameTest
 
-      - name: Captures (temporaire)
-        if: always()
-        run: |
-          sudo apt-get install -y -qq imagemagick >/dev/null 2>&1 || true
-          for f in $(find build/run/productionGameTest/screenshots -name '*.png' | sort); do
-            case "$f" in
-              *plante-choisie*|*fr-1920x1080-3-crop*|*fr-1920x1080-3-options*|*stations-ajoutees*|*echec*) convert "$f" -resize '1600x1600>' -quality 85 /tmp/c.jpg ;;
-              *) continue ;;
-            esac
-            echo "CAPTURE $(basename "$f" .png)"
-            base64 -w 4000 /tmp/c.jpg | sed 's/^/B64 /'
-            echo "FINCAPTURE"
-          done
-
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: captures
           path: build/run/productionGameTest/screenshots
           if-no-files-found: ignore
-
-  before:
-    name: Le nouveau test avec l'ancien code, qui doit échouer (temporaire)
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: '21'
-      - uses: gradle/actions/setup-gradle@v6
-        with:
-          cache-provider: basic
-      - name: Lancer le jeu avec l'interface de la 2.0.0
-        run: |
-          git checkout 9919a09 -- src/client
-          ! ./gradlew runProductionGameTest
