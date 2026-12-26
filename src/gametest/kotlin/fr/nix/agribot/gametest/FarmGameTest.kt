@@ -147,9 +147,11 @@ class FarmGameTest {
     /** Le serveur coupe la connexion en plein travail : le bot revient et finit, sans rien refaire */
     private fun ClientGameTestContext.kickedInTheMiddle(server: TestDedicatedServerContext) = sessionWith(server) {
         waitFor({ core.bot.session?.done == 1 }, SESSION_TICKS)
-        server.act { farm.player!!.networkHandler.disconnect(Text.literal("Le serveur redémarre")) }
+        waitTicks(5)
+        // En couleurs et sur plusieurs lignes, comme sur un vrai réseau de serveurs
+        server.act { farm.player!!.networkHandler.disconnect(Text.literal("§6§lSurvivalWorld\n\n§cLe serveur redémarre")) }
         waitFor({ core.bot.plan?.reason == WaitReason.DISCONNECTED }, 200)
-        onClient { checkEquals("Déconnexion : Le serveur redémarre", core.bot.plan?.detail?.tr(), "raison affichée") }
+        onClient { checkEquals("Déconnexion : SurvivalWorld Le serveur redémarre", core.bot.plan?.detail?.tr(), "raison affichée") }
         photograph("bot-coupure")
     }
 
@@ -193,14 +195,24 @@ class FarmGameTest {
         waitFor({ core.bot.session?.queue?.size == 1 }, 40)
     }
 
-    /** Compte refusé : insister ne servirait à rien. L'accueil dit pourquoi, et n'en parle plus une fois lu. */
+    /** Compte banni : insister ne servirait à rien. L'accueil dit pourquoi, et n'en parle plus une fois lu. */
     private fun ClientGameTestContext.stopsWhenBanned(server: TestDedicatedServerContext) {
+        val name = onClient { core.game.playerName }
+        fun command(command: String) = server.act { it.commandManager.executeWithPrefix(it.commandSource, command) }
+        waitForDeparture(server)
         onClient { core.ledger.forgetStations() }
-        startBot()
-        waitFor({ core.game.link == Link.ONLINE }, 600)
-        server.act { farm.player!!.networkHandler.disconnect(Text.literal("§cVous êtes banni de ce serveur")) }
-        waitFor({ !core.bot.isRunning }, 200)
-        onClient { checkEquals("agribot.error.refused", core.bot.stopReason?.key, "raison de l'arrêt") }
+        command("ban $name Essai du mod")
+        try {
+            startBot()
+            waitFor({ !core.bot.isRunning }, 600)
+        } finally {
+            command("pardon $name")
+        }
+        onClient {
+            val reason = core.bot.stopReason
+            checkEquals("agribot.error.refused", reason?.key, "raison de l'arrêt")
+            check("Essai du mod" in reason?.tr().orEmpty()) { "la raison du serveur n'est pas affichée : $reason" }
+        }
         setScreen { AgriScreen(core, TitleScreen(), null, Tab.HOME) }
         photograph("bot-arrete")
         setScreen { TitleScreen() }

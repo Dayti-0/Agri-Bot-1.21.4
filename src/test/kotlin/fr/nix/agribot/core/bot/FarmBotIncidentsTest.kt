@@ -1,6 +1,8 @@
 package fr.nix.agribot.core.bot
 
 import fr.nix.agribot.core.farm.WaitReason
+import fr.nix.agribot.core.game.Item
+import fr.nix.agribot.core.game.Items
 import fr.nix.agribot.core.simulation.FakeServer
 import fr.nix.agribot.core.simulation.Farm
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -327,6 +329,17 @@ class FarmBotIncidentsTest {
         farm.finishTour()
         assertNull(farm.bot.attention)
         assertEquals(1, farm.server.connections)
+    }
+
+    @Test
+    fun `une carte gardee par le joueur n'est pas un captcha`() {
+        val farm = farm()
+        farm.server.give(20, Item(Items.FILLED_MAP, 1, 64))
+        farm.server.joinByHand("play.test.fr")
+        farm.bot.start()
+        farm.finishTour()
+        assertEquals(List(4) { 1 }, farm.server.stations.map { it.plantings }, farm.report())
+        assertTrue(farm.notices.none { it.second.key == "agribot.notice.captcha" })
     }
 
     @Test

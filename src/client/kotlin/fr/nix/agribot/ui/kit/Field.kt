@@ -3,6 +3,7 @@ package fr.nix.agribot.ui.kit
 import net.minecraft.client.MinecraftClient
 import net.minecraft.client.gui.DrawContext
 import net.minecraft.client.gui.widget.TextFieldWidget
+import net.minecraft.text.MutableText
 import net.minecraft.text.OrderedText
 import net.minecraft.text.Style
 import net.minecraft.text.Text
@@ -42,7 +43,7 @@ class Field(
             }
         }
         if (isSecret) setRenderTextProvider { text, _ ->
-            OrderedText.styledForwardsVisitedString(if (isRevealed) text else "*".repeat(text.length), Style.EMPTY)
+            OrderedText.styledForwardsVisitedString(if (isHidden) "*".repeat(text.length) else text, Style.EMPTY)
         }
         showSavedValue()
     }
@@ -86,8 +87,13 @@ class Field(
         return super.keyPressed(keyCode, scanCode, modifiers)
     }
 
+    private val isHidden: Boolean get() = isSecret && !isRevealed
+
     /** Un secret caché ne peut pas être copié */
-    override fun getSelectedText(): String = if (isSecret && !isRevealed) "" else super.getSelectedText()
+    override fun getSelectedText(): String = if (isHidden) "" else super.getSelectedText()
+
+    /** Ni lu à voix haute par le narrateur */
+    override fun getNarrationMessage(): MutableText = if (isHidden) message.copy() else super.getNarrationMessage()
 
     // Le fond du jeu est remplacé par celui de l'interface
     override fun drawsBackground(): Boolean = false

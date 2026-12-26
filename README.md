@@ -10,6 +10,10 @@ Mod Fabric pour Minecraft 1.21.4 qui s'occupe des stations de croissance de Surv
 
 ![L'accueil du panneau](docs/images/accueil.jpg)
 
+| Culture | Statistiques |
+| --- | --- |
+| ![Boost, eau, prix et liste des plantes](docs/images/culture.jpg) | ![Profit des derniers passages et détail par plante](docs/images/statistiques.jpg) |
+
 ## Installer
 
 1. Installer [Fabric Loader](https://fabricmc.net/use/installer/) 0.18.4 ou plus récent pour **Minecraft 1.21.4**.
@@ -44,7 +48,11 @@ S'il manque quelque chose, l'accueil le dit et mène à la bonne page.
 
 Bot arrêté et joueur sur le serveur, l'accueil propose aussi des actions seules : visiter une station en cliquant dessus, régler les seaux, les remplir, prendre des graines.
 
-Pendant que le bot travaille, le jeu peut rester en arrière-plan. Un bandeau dans un coin de l'écran dit ce qu'il fait et quand il repart. Deux autres touches, sans affectation au départ, démarrent et mettent en pause le bot : Options, Commandes, AgriBot.
+Pendant que le bot travaille, le jeu peut rester en arrière-plan. Un bandeau dans un coin de l'écran dit ce qu'il fait et quand il repart :
+
+![Le bandeau pendant une récolte](docs/images/bandeau.jpg)
+
+Deux autres touches, sans affectation au départ, démarrent et mettent en pause le bot : Options, Commandes, AgriBot.
 
 ### Ce qu'il fait tout seul
 

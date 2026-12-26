@@ -60,7 +60,8 @@ object AgriBotClient : ClientModInitializer {
             hud.tick()
         }
         ClientPlayConnectionEvents.JOIN.register { _, _, _ -> game.onJoin() }
-        ClientReceiveMessageEvents.CHAT.register { message, _, _, _, _ -> core.onMessage(message.string, fromPlayer = true) }
+        // Sans expéditeur, c'est peut-être le serveur qui parle
+        ClientReceiveMessageEvents.CHAT.register { message, _, sender, _, _ -> core.onMessage(message.string, fromPlayer = sender != null) }
         ClientReceiveMessageEvents.GAME.register { message, overlay -> if (!overlay) core.onMessage(message.string, fromPlayer = false) }
         ClientSendMessageEvents.COMMAND.register { core.onCommand(it) }
 

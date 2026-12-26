@@ -21,34 +21,34 @@ Refonte complète. Les réglages et les statistiques de la version 1 sont repris
 
 - « Démarrer » attend la prochaine récolte si tout pousse encore. « Tout visiter » garde l'ancien comportement.
 - Le délai avant le départ se choisit sur l'accueil. Il remplace les boutons « +10 min » et « 0 » de la liste des serveurs.
-- L'eau n'est versée que si elle ne tient pas jusqu'à la récolte.
-- Une station qui échoue plusieurs fois est sautée au lieu de bloquer les suivantes.
+- Les boutons de test (« Matin », « Aprem », « /eau », « Planter ») deviennent des actions à la demande, sur l'accueil.
+- L'eau se compte station par station. Seules celles qui en manqueraient avant la récolte sont arrosées.
+- Une station qui échoue est d'abord réessayée sur place, sans quitter le serveur. Si elle finit par être sautée, le mod vous prévient.
 - Des déconnexions répétées espacent les retours du bot, qui vous prévient.
-- Un captcha est laissé au joueur : le bot l'appelle et attend.
+- Un captcha est laissé au joueur : le bot l'appelle et attend, au lieu de se déconnecter pour l'éviter.
 - Les réponses automatiques sont désactivées au départ, commencent par `[auto]`, et ne répondent jamais à la question « tu es un bot ? ».
 - Le bot prévient dix secondes avant de prendre la main, et ne sort jamais de lui-même le joueur d'un autre monde.
 - Les réglages sont enregistrés dès qu'ils changent.
-- Fabric Loader 0.18.4, Fabric API 0.119.4 et Fabric Language Kotlin 1.13.8 sont les versions minimales, vérifiées au lancement.
+- Fabric API 0.119.4 et Fabric Language Kotlin 1.13.8 sont les versions minimales, vérifiées au lancement.
 
 ### Corrigé
 
-- Le clic droit du bot ne fonctionnait pas avec le mod installé normalement : il cherchait la fonction du jeu sous son nom de développement.
-- Un dépôt au coffre mélangeait seaux pleins et vides, et le nombre de seaux réglé n'était pas toujours respecté.
-- Les statistiques comptaient chaque station visitée, même sans récolte.
-- Les graines en réserve n'étaient jamais utilisées, et le bot retournait sans fin au coffre à graines.
+- Les graines en réserve dans l'inventaire n'étaient jamais utilisées : le bot retournait au coffre dès que la barre d'objets était vide.
+- Le nombre de seaux à garder, réglable seulement dans le fichier, n'était presque jamais respecté. Au coffre de secours, seaux pleins et vides pouvaient être échangés.
 - L'eau était comptée depuis la fin du passage, pas depuis l'arrosage de chaque station.
-- Un message contenant « téléportation » dans le chat pouvait arrêter le bot.
-- Un message `msg` reçu lançait le mode de test des réponses automatiques.
-- La raison d'une déconnexion était perdue, et le bot insistait même sur un compte banni.
-- Les minuteurs se décalaient au changement d'heure.
+- Les statistiques comptaient chaque station visitée, même sans récolte.
+- Un message du serveur contenant « téléportation », par exemple la demande d'un autre joueur, suffisait à lancer la pause de deux heures.
+- La raison d'une déconnexion disparaissait avec son écran, et le bot insistait même avec un compte banni.
+- Le mod installé normalement ne trouvait pas le clic droit du jeu et en utilisait une imitation incomplète.
+- Le mode de test des réponses restait actif d'un lancement à l'autre : le mod n'écoutait alors que les messages commençant par `msg:`.
+- La prochaine récolte se décalait d'une heure les nuits de changement d'heure.
 - Une erreur du bot pouvait faire planter le jeu.
-- Défiler avec un pavé tactile ou essayer un bouton effaçait les réglages en cours de saisie.
+- La liste des stations ne défilait pas avec un pavé tactile, et un bouton de test perdait les réglages en cours de saisie.
 
 ### Sécurité
 
-- Le mot de passe et la clé API ont leur propre fichier, réservé au propriétaire là où le système le permet, sans copie de sauvegarde.
-- Ils sont retirés des journaux et des rapports.
-- Une réponse écrite par l'IA ne peut jamais devenir une commande.
+- Le mot de passe et la clé API ont leur propre fichier, réservé au propriétaire là où le système le permet. Ils ne sont plus copiés dans une sauvegarde.
+- Ils sont aussi retirés du rapport à copier et de tous les journaux du mod.
 
 ## 1.0.0
 

@@ -72,7 +72,9 @@ class MinecraftGame(private val client: MinecraftClient, private val isPanel: (S
         get() {
             val screen = client.currentScreen as? DisconnectedScreen ?: return null
             // Le titre, « Connexion perdue », n'apprend rien de plus
-            return Formatting.strip(screen.narratedTitle.string.removePrefix(screen.title.string).removePrefix(". "))
+            val reason = screen.narratedTitle.string.removePrefix(screen.title.string).removePrefix(". ")
+            // Les serveurs aiment les messages colorés sur plusieurs lignes
+            return Formatting.strip(reason).orEmpty().split(' ', '\n').filter { it.isNotBlank() }.joinToString(" ")
         }
 
     override val playerName: String get() = client.session.username

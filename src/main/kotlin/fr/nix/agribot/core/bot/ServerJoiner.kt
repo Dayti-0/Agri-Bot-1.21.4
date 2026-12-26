@@ -7,6 +7,7 @@ import fr.nix.agribot.core.game.InventorySlots
 import fr.nix.agribot.core.game.Items
 import fr.nix.agribot.core.game.Link
 import fr.nix.agribot.core.game.Walk
+import fr.nix.agribot.core.game.countBuckets
 import fr.nix.agribot.core.game.slotOf
 import fr.nix.agribot.core.journal.Journal
 import fr.nix.agribot.core.msg
@@ -89,7 +90,8 @@ class ServerJoiner(
         settle()
     }
 
-    private fun hasCaptcha(): Boolean = game.inventory.slotOf(Items.FILLED_MAP) != null
+    /** Le captcha est une carte. Au milieu de seaux, elle est au joueur, déjà à la ferme. */
+    private fun hasCaptcha(): Boolean = game.inventory.slotOf(Items.FILLED_MAP) != null && game.inventory.countBuckets() == 0
 
     private suspend fun leaveHub() {
         report(msg("agribot.task.leave_hub"))
