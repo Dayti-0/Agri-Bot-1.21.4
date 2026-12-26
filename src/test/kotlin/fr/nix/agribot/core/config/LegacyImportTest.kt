@@ -16,11 +16,12 @@ class LegacyImportTest {
 
     private fun write(name: String, text: String) = Files.writeString(folder.resolve(name), text)
 
+    /** Aucune valeur n'est celle par défaut : un réglage oublié se verrait */
     private fun writeOldFiles() {
         write("agribot.json", """{
-            "serverAddress": "play.survivalworld.fr", "loginPassword": "azerty12", "selectedPlant": "Tomates", "growthBoost": 31.5,
+            "serverAddress": "play.ferme.fr", "loginPassword": "azerty12", "selectedPlant": "Tomates", "growthBoost": 31.5,
             "stations": ["st1", "", " st2 ", ""], "homeCoffre": "seaux", "homeBackup": "secours", "homeGraines": "graines", "homeMouvement": "spawn",
-            "targetBucketCount": 16, "waterDurationMinutes": 620, "startupDelayMinutes": 0, "delayAfterTeleport": 2500,
+            "targetBucketCount": 12, "waterDurationMinutes": 620, "startupDelayMinutes": 0, "delayAfterTeleport": 2500,
             "maxMenuOpenAttempts": 4, "maxChestOpenAttempts": 5, "connectionRetryDelaySeconds": 45, "teleportTimeoutSeconds": 12,
             "bucketRefillTimeoutSeconds": 8, "maxHarvestingRetries": 6, "autoRecoveryEnabled": false
         }""")
@@ -35,11 +36,12 @@ class LegacyImportTest {
         writeOldFiles()
         val farm = Farm(folder = folder)
         val settings = farm.core.settings
+        assertEquals("play.ferme.fr", settings.server.address)
         assertEquals(CropSettings("Tomates", 31.5f, 620), settings.crop)
         assertEquals(listOf(Station("st1"), Station("st2")), settings.stations)
         assertEquals(Homes("seaux", "secours", "graines", "spawn"), settings.homes)
-        assertEquals(2500, settings.timings.afterTeleportMs)
-        assertEquals(12, settings.timings.teleportTimeoutSeconds)
+        assertEquals(BucketSettings(target = 12), settings.buckets)
+        assertEquals(Timings(afterTeleportMs = 2500, teleportTimeoutSeconds = 12, bucketRefillTimeoutSeconds = 8), settings.timings)
         assertEquals(Limits(menuAttempts = 4, chestAttempts = 5, harvestAttempts = 6, errorRetrySeconds = 45, autoRecovery = false), settings.limits)
         assertEquals(AutoReplySettings(true, 90, "Dayti", listOf("neige", "alex"), mark = true), settings.autoReply)
         assertEquals(Secrets("azerty12", "cle-api-1"), farm.core.secrets)

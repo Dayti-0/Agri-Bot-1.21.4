@@ -66,6 +66,7 @@ class LegacyImport(private val folder: Path, private val journal: Journal) {
                 seeds = old.text("homeGraines").orEmpty(),
                 movement = old.text("homeMouvement").orEmpty(),
             ),
+            buckets = default.buckets.copy(target = old.int("targetBucketCount") ?: default.buckets.target),
             timings = default.timings.copy(
                 afterTeleportMs = old.int("delayAfterTeleport") ?: default.timings.afterTeleportMs,
                 teleportTimeoutSeconds = old.int("teleportTimeoutSeconds") ?: default.timings.teleportTimeoutSeconds,
