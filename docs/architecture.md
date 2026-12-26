@@ -49,7 +49,7 @@ Une `Session` garde la liste des stations qui restent à visiter. Elle survit au
 
 Une coupure peut cacher le résultat d'un clic. Le semis est donc noté avant le clic (`sowingAt`), et la visite suivante tranche : si la station refuse une nouvelle graine, c'est qu'il avait réussi. Il est alors compté une seule fois, à la bonne heure. Même principe pour une récolte.
 
-[`FarmWatcher`](../src/main/kotlin/fr/nix/agribot/core/farm/FarmWatcher.kt) remplit la même mémoire quand c'est le joueur qui travaille. Le mode assistant n'est rien d'autre que cela, avec `FarmReminder` pour les alertes.
+[`FarmWatcher`](../src/main/kotlin/fr/nix/agribot/core/farm/FarmWatcher.kt) remplit la même mémoire quand c'est le joueur qui travaille : le bot sait ainsi ce qu'il n'a pas à refaire.
 
 ### Réglages et fichiers
 

@@ -8,8 +8,7 @@ Refonte complète. Les réglages et les statistiques de la version 1 sont repris
 
 - **Panneau unique** en neuf pages, ouvert avec J : accueil, stations, culture, coffres, connexion, réponses, statistiques, journal, options. Il remplace les écrans de configuration, de statistiques et de réponses.
 - **Bandeau en jeu** : ce que fait le bot, et le temps avant le prochain départ.
-- **Mode assistant** : minuteurs, rappels et statistiques quand vous jouez vous-même. Il n'agit jamais dans le jeu.
-- **Suivi de chaque station** : pousse, eau et dernière visite, gardés d'un lancement du jeu à l'autre et mis à jour aussi quand vous récoltez à la main.
+- **Suivi de chaque station** : pousse, eau et dernière visite, gardés d'un lancement du jeu à l'autre. Ce que vous faites à la main y est noté aussi : le bot ne le refait pas.
 - **Pause** qui rend la main et reprend à la même station.
 - **Actions seules** : visiter une station, régler ou remplir les seaux, prendre des graines.
 - **Alertes** : bulle, son et fenêtre qui clignote quand le bot a besoin de vous.

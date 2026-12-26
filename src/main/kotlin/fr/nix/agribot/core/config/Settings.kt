@@ -6,15 +6,6 @@ import fr.nix.agribot.core.plant.PlantPrice
 import fr.nix.agribot.core.plant.Plants
 import fr.nix.agribot.core.time.DailyWindow
 
-/** Ce que le mod a le droit de faire. */
-enum class Mode {
-    /** Le mod joue à la place du joueur */
-    BOT,
-
-    /** Le mod observe, chronomètre et prévient, sans jamais agir dans le jeu */
-    ASSISTANT,
-}
-
 /**
  * Réglages du mod. Ils sont immuables : une modification crée une copie.
  * Le mot de passe et la clé API n'en font pas partie, voir [Secrets].
@@ -23,7 +14,6 @@ enum class Mode {
  */
 data class Settings(
     val version: Int = VERSION,
-    val mode: Mode = Mode.BOT,
     val server: ServerSettings = ServerSettings(),
     val crop: CropSettings = CropSettings(),
     val stations: List<Station> = emptyList(),

@@ -3,7 +3,7 @@
 	"id": "agribot",
 	"version": "${version}",
 	"name": "AgriBot",
-	"description": "Bot de récolte et assistant pour les stations de croissance de SurvivalWorld.",
+	"description": "Bot de récolte pour les stations de croissance de SurvivalWorld.",
 	"authors": [
 		"Nix"
 	],

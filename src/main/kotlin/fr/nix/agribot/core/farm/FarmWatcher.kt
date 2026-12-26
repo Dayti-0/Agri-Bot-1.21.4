@@ -14,10 +14,10 @@ import fr.nix.agribot.core.server.ServerSignals
 import fr.nix.agribot.core.stats.StatsBook
 
 /**
- * Observe ce que le joueur fait lui-même à la ferme, sans jamais agir : récolte, plantation, arrosage.
+ * Observe ce que le joueur fait lui-même à la ferme quand le bot n'agit pas : récolte, plantation, arrosage.
  *
- * Il tient ainsi à jour la mémoire de la ferme, donc les minuteurs et les statistiques,
- * en mode assistant comme entre deux passages du bot.
+ * Il tient ainsi à jour la mémoire de la ferme et les statistiques. Le bot sait donc ce qu'il lui reste à faire,
+ * et quand revenir.
  */
 class FarmWatcher(
     private val game: Game,

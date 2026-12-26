@@ -61,7 +61,6 @@ fun Settings.repaired(repairs: MutableList<String>): Settings {
 
     return Settings(
         version = Settings.VERSION,
-        mode = mode ?: default.mode,
         server = server.copy(address = server.address.trim().ifEmpty { default.server.address }),
         crop = CropSettings(plant, boost, water),
         stations = validStations,

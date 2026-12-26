@@ -3,7 +3,6 @@ package fr.nix.agribot.core.bot
 import fr.nix.agribot.core.Msg
 import fr.nix.agribot.core.NoticeKind
 import fr.nix.agribot.core.Notifier
-import fr.nix.agribot.core.config.Mode
 import fr.nix.agribot.core.config.Secrets
 import fr.nix.agribot.core.config.Settings
 import fr.nix.agribot.core.config.findProblems
@@ -102,12 +101,8 @@ class FarmBot(
     /** Le bot agit dans le jeu en ce moment */
     val isActing: Boolean get() = phase == Phase.CONNECTING || phase == Phase.WORKING
 
-    /** Le mode assistant n'agit jamais à la place du joueur */
-    private val isForbidden: Boolean get() = settings().mode == Mode.ASSISTANT
-
     /** Ce qui empêche le bot de démarrer, ou null */
-    val obstacle: Msg?
-        get() = if (isForbidden) msg("agribot.problem.assistant_mode") else findProblems(settings(), secrets()).firstOrNull { it.blocking }?.text
+    val obstacle: Msg? get() = findProblems(settings(), secrets()).firstOrNull { it.blocking }?.text
 
     // Départ immédiat demandé par le joueur
     private var hurry = false
@@ -195,7 +190,7 @@ class FarmBot(
 
     /** Fait une seule action, demandée par le joueur, sur le serveur où il se trouve. */
     fun perform(action: ManualAction): Boolean {
-        if (isRunning || isForbidden || game.link != Link.ONLINE) return false
+        if (isRunning || game.link != Link.ONLINE) return false
         stopReason = null
         attention = null
         controls.pauseRequested = false

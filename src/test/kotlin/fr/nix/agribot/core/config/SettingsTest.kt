@@ -27,7 +27,6 @@ class SettingsTest {
     @Test
     fun `des reglages enregistres sont relus a l'identique`() {
         val settings = Settings(
-            mode = Mode.ASSISTANT,
             stations = listOf(Station("st1"), Station("st2", enabled = false)),
             homes = Homes(buckets = "", seeds = "graines"),
             crop = CropSettings("Tomates", 12.5f, 300),
@@ -59,7 +58,6 @@ class SettingsTest {
     @Test
     fun `chaque valeur impossible est remplacee seule`() {
         val settings = load("""{
-            "mode": "TRICHE",
             "server": {"address": "   "},
             "crop": {"plant": "Cactus", "boost": -5, "waterMinutes": 725},
             "stations": [{"name": "st1"}, null, {"name": ""}, {"name": "ST1"}, {"name": "st2", "enabled": false}],
@@ -72,7 +70,6 @@ class SettingsTest {
             "serverTexts": {"stationFull": " ", "forcedTeleport": []},
             "prices": {"Tomates": {"cost": 1, "revenue": 2}, "Cactus": {"cost": 1, "revenue": 2}, "Chou": {"cost": -1, "revenue": 2}}
         }""")
-        assertEquals(Mode.BOT, settings.mode)
         assertEquals("play.survivalworld.fr", settings.server.address)
         assertEquals(CropSettings("Brocoli", 29f, 720), settings.crop)
         assertEquals(listOf(Station("st1"), Station("st2", false)), settings.stations)
@@ -112,8 +109,6 @@ class SettingsTest {
         val open = ready.copy(server = ServerSettings(useLogin = false), autoReply = AutoReplySettings(enabled = true))
         assertEquals(emptyList<Problem>(), findProblems(open, Secrets()).filter { it.blocking })
         assertTrue(findProblems(open, Secrets()).any { it.page == SettingsPage.AUTO_REPLY } || System.getenv("MISTRAL_API_KEY") != null)
-        // Le mode assistant n'a besoin que des stations
-        assertEquals(emptyList<Problem>(), findProblems(ready.copy(mode = Mode.ASSISTANT), Secrets()))
     }
 
     @Test

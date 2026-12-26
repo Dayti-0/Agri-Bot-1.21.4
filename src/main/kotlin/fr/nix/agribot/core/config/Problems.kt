@@ -19,9 +19,6 @@ fun findProblems(settings: Settings, secrets: Secrets): List<Problem> = buildLis
 
     if (settings.activeStations.isEmpty()) blocking("no_station", SettingsPage.STATIONS)
     if (settings.plant.profit < 0) warning("plant_at_a_loss", SettingsPage.CROP)
-    // Le mode assistant n'agit jamais : il n'a besoin ni du mot de passe, ni des coffres
-    if (settings.mode == Mode.ASSISTANT) return@buildList
-
     if (settings.server.useLogin && secrets.password.isBlank()) blocking("no_password", SettingsPage.CONNECTION)
     if (settings.autoReply.enabled && secrets.apiKey.isBlank()) warning("no_api_key", SettingsPage.AUTO_REPLY)
 }.sortedByDescending { it.blocking }

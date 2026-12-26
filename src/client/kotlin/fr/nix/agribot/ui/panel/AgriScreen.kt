@@ -4,7 +4,6 @@ import fr.nix.agribot.core.AgriCore
 import fr.nix.agribot.core.Msg
 import fr.nix.agribot.core.Status
 import fr.nix.agribot.core.bot.ManualAction
-import fr.nix.agribot.core.config.Mode
 import fr.nix.agribot.core.config.SettingsPage
 import fr.nix.agribot.core.game.Link
 import fr.nix.agribot.core.status
@@ -153,7 +152,7 @@ class AgriScreen(val core: AgriCore, private val parent: Screen?, private val op
     private var wasActing = core.bot.isActing
 
     /** Le bot est arrêté et le joueur est sur le serveur : une action seule est possible */
-    val canPerform: Boolean get() = core.settings.mode == Mode.BOT && !core.bot.isRunning && core.isOnServer
+    val canPerform: Boolean get() = !core.bot.isRunning && core.isOnServer
 
     /** Fait faire une seule action au bot, qui a besoin de l'écran */
     fun perform(action: ManualAction) {
@@ -177,7 +176,7 @@ class AgriScreen(val core: AgriCore, private val parent: Screen?, private val op
 
     /** L'accueil montre déjà l'état et ses boutons, en plus grand */
     private fun refreshHeader() {
-        startButton.visible = tab != Tab.HOME && core.settings.mode == Mode.BOT && !core.bot.isRunning
+        startButton.visible = tab != Tab.HOME && !core.bot.isRunning
         stopButton.visible = tab != Tab.HOME && core.bot.isRunning
     }
 

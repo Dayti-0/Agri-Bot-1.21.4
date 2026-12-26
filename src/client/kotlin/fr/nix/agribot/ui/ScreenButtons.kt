@@ -2,7 +2,6 @@ package fr.nix.agribot.ui
 
 import fr.nix.agribot.core.AgriCore
 import fr.nix.agribot.core.Status
-import fr.nix.agribot.core.config.Mode
 import fr.nix.agribot.core.status
 import fr.nix.agribot.core.time.TimeText
 import fr.nix.agribot.ui.kit.Button
@@ -65,7 +64,7 @@ class ScreenButtons(private val client: MinecraftClient, private val core: AgriC
         private fun update() {
             isOutdated = false
             status = core.status()
-            start.visible = screen is MultiplayerScreen && !bot.isRunning && core.settings.mode == Mode.BOT
+            start.visible = screen is MultiplayerScreen && !bot.isRunning
             stop.visible = bot.isRunning
             pause.visible = bot.isRunning && screen is GameMenuScreen
         }

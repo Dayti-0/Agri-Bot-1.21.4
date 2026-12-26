@@ -2,7 +2,6 @@ package fr.nix.agribot.core
 
 import fr.nix.agribot.core.bot.FarmBot
 import fr.nix.agribot.core.bot.Phase
-import fr.nix.agribot.core.config.Mode
 import fr.nix.agribot.core.farm.Plan
 import fr.nix.agribot.core.farm.WaitReason
 import fr.nix.agribot.core.farm.Work
@@ -66,23 +65,7 @@ private fun AgriCore.stopped(): Status {
     return when {
         // Sans ce réglage, le bot ne peut pas repartir : c'est le plus utile à savoir
         problem != null -> Status(Tone.WARNING, msg("agribot.status.setup"), problem.text)
-        settings.mode == Mode.ASSISTANT -> assistant()
         reason != null -> Status(Tone.ERROR, msg("agribot.status.stopped"), reason)
         else -> Status(Tone.NEUTRAL, msg("agribot.status.ready"), msg("agribot.status.ready.detail", settings.activeStations.size, settings.plant.name))
-    }
-}
-
-/** En mode assistant, le mod annonce le prochain moment où la ferme aura besoin du joueur. */
-private fun AgriCore.assistant(): Status {
-    val now = clock.instant()
-    val stations = settings.activeStations
-    val harvest = planner.nextHarvest(now, settings, stations, ledger::station)
-    val water = planner.nextWatering(settings, stations, ledger::station)
-    return when {
-        harvest != null && harvest <= now -> Status(Tone.GOOD, msg("agribot.status.harvest_ready"), msg("agribot.notice.harvest_ready.text", settings.plant.name), progress = 1f)
-        water != null && water <= now -> Status(Tone.WATER, msg("agribot.status.water_low"), msg("agribot.notice.water_low.text"))
-        water != null && (harvest == null || water < harvest) -> Status(Tone.WATER, msg("agribot.wait.water"), until = water.toEpochMilli())
-        harvest != null -> Status(Tone.GOOD, msg("agribot.wait.growth"), until = harvest.toEpochMilli(), progress = growthProgress(harvest.toEpochMilli()))
-        else -> Status(Tone.NEUTRAL, msg("agribot.status.assistant"), msg("agribot.status.assistant.detail"))
     }
 }

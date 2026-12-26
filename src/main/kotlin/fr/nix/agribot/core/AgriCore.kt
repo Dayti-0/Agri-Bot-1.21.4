@@ -7,7 +7,6 @@ import fr.nix.agribot.core.chat.ChatText
 import fr.nix.agribot.core.chat.MistralAi
 import fr.nix.agribot.core.chat.ReplyAi
 import fr.nix.agribot.core.config.LegacyImport
-import fr.nix.agribot.core.config.Mode
 import fr.nix.agribot.core.config.Problem
 import fr.nix.agribot.core.config.Secrets
 import fr.nix.agribot.core.config.Settings
@@ -15,7 +14,6 @@ import fr.nix.agribot.core.config.findProblems
 import fr.nix.agribot.core.config.repaired
 import fr.nix.agribot.core.farm.FarmLedger
 import fr.nix.agribot.core.farm.FarmMemory
-import fr.nix.agribot.core.farm.FarmReminder
 import fr.nix.agribot.core.farm.FarmWatcher
 import fr.nix.agribot.core.farm.Planner
 import fr.nix.agribot.core.game.Game
@@ -94,8 +92,6 @@ class AgriCore(
     )
 
     val watcher = FarmWatcher(game, { settings }, signals, ledger, stats, journal)
-    private val reminder = FarmReminder({ settings }, ledger, planner, notifier, clock)
-    private var ticks = 0
 
     init {
         if (isFirstLaunch) importOldFiles()
@@ -125,7 +121,6 @@ class AgriCore(
         val repairs = mutableListOf<String>()
         val valid = newSettings.repaired(repairs)
         repairs.forEach { journal.warn("agribot.log.setting_fixed", it) }
-        if (valid.mode == Mode.ASSISTANT && bot.isRunning) bot.stop()
         ledger.renameStations(settings.stations.map { it.name }, valid.stations.map { it.name })
         if (valid != settings) settingsStore.save(valid)
         if (newSecrets != secrets) secretsStore.save(newSecrets)
@@ -149,11 +144,9 @@ class AgriCore(
 
     /** À appeler à chaque tick du jeu */
     fun tick() {
-        ticks++
         guarded("bot") { bot.tick() }
         guarded("autoReply") { autoReply.tick() }
         guarded("watcher") { if (bot.isActing) watcher.reset() else watcher.tick() }
-        guarded("reminder") { if (!bot.isRunning && ticks % 20 == 0) reminder.check() }
     }
 
     private val brokenParts = mutableSetOf<String>()

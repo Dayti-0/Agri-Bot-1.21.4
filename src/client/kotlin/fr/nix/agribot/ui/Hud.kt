@@ -3,7 +3,6 @@ package fr.nix.agribot.ui
 import fr.nix.agribot.core.AgriCore
 import fr.nix.agribot.core.Status
 import fr.nix.agribot.core.config.HudCorner
-import fr.nix.agribot.core.config.Mode
 import fr.nix.agribot.core.status
 import fr.nix.agribot.core.time.TimeText
 import fr.nix.agribot.ui.kit.Painter
@@ -25,9 +24,8 @@ class Hud(private val client: MinecraftClient, private val core: AgriCore) {
     }
 
     private fun isUseful(): Boolean {
-        val settings = core.settings
-        val isAssisting = settings.mode == Mode.ASSISTANT && core.ledger.memory.stations.isNotEmpty()
-        return settings.hud.visible && (settings.hud.idle || core.bot.isRunning || core.bot.stopReason != null || isAssisting)
+        val hud = core.settings.hud
+        return hud.visible && (hud.idle || core.bot.isRunning || core.bot.stopReason != null)
     }
 
     fun render(context: DrawContext, delta: Float) {

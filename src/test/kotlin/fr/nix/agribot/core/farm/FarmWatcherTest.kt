@@ -1,8 +1,5 @@
 package fr.nix.agribot.core.farm
 
-import fr.nix.agribot.core.NoticeKind
-import fr.nix.agribot.core.config.CropSettings
-import fr.nix.agribot.core.config.Mode
 import fr.nix.agribot.core.game.Click
 import fr.nix.agribot.core.game.Items
 import fr.nix.agribot.core.game.slotOf
@@ -14,9 +11,8 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import java.time.Duration
 
-/** Mode assistant : le joueur farme lui-même, le mod regarde et prévient. */
+/** Le joueur farme lui-même, bot arrêté : le mod regarde et retient ce qu'il voit. */
 class FarmWatcherTest {
     private val farm = Farm()
     private val server get() = farm.server
@@ -27,7 +23,7 @@ class FarmWatcherTest {
         server.addPlace("spawn")
         server.give(0, Farm.seeds())
         server.give(1, FakeServer.waterBuckets(16))
-        farm.configure { it.copy(mode = Mode.ASSISTANT) }
+        farm.configure()
         server.joinByHand("play.test.fr")
         farm.tick(5)
     }
@@ -164,40 +160,17 @@ class FarmWatcherTest {
     }
 
     @Test
-    fun `previent quand la recolte est prete, une seule fois`() {
-        goTo("st2")
+    fun `le bot ne refait pas ce que le joueur a fait`() {
+        goTo("st1")
+        harvest()
         plant()
         water()
-        fun reminders() = farm.notices.count { it.second.key == "agribot.notice.harvest_ready" }
-        farm.tick(40)
-        assertEquals(0, reminders())
-        farm.clock.advance(Duration.ofMinutes(Plants.default.growthMinutes(29f) + 5L))
-        farm.tick(60)
-        assertEquals(1, reminders())
-        farm.clock.advance(Duration.ofHours(3))
-        farm.tick(60)
-        assertEquals(1, reminders())
-        assertFalse(farm.bot.isRunning)
-    }
+        server.commands.clear()
 
-    @Test
-    fun `previent avant que l'eau manque`() {
-        farm.configure { it.copy(mode = Mode.ASSISTANT, crop = CropSettings("Courgette", 0f, 300)) }
-        server.plantSown = "Courgette"
-        goTo("st2")
-        plant()
-        water()
-        farm.tick(40)
-        farm.clock.advance(Duration.ofMinutes(299))
-        farm.tick(40)
-        assertEquals(listOf("agribot.notice.water_low"), farm.notices.filter { it.first == NoticeKind.WARNING }.map { it.second.key })
-    }
-
-    @Test
-    fun `le bot refuse de demarrer en mode assistant`() {
-        assertFalse(farm.bot.start())
-        farm.tick(100)
-        assertFalse(farm.bot.isRunning)
-        assertEquals(emptyList<String>(), server.commands)
+        farm.bot.start()
+        farm.runUntil("fin du passage") { farm.bot.plan?.reason == WaitReason.GROWTH }
+        assertEquals(listOf("home st2"), server.commands.filter { it.startsWith("home") }) { farm.report() }
+        assertEquals(1 to 1, first.harvests to first.plantings)
+        assertTrue(record("st2").isPlanted) { farm.report() }
     }
 }

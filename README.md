@@ -1,12 +1,9 @@
 # AgriBot
 
-Mod Fabric pour Minecraft 1.21.4 qui s'occupe des stations de croissance de SurvivalWorld. Il a deux modes :
-
-- **Bot** : il se connecte, récolte, replante, arrose, puis attend la prochaine récolte et recommence.
-- **Assistant** : vous jouez, il regarde. Il chronomètre la pousse et l'eau, vous prévient au bon moment et compte vos gains, sans jamais agir dans le jeu.
+Mod Fabric pour Minecraft 1.21.4 qui s'occupe des stations de croissance de SurvivalWorld : il se connecte, récolte, replante, arrose, puis attend la prochaine récolte et recommence.
 
 > [!WARNING]
-> Le [règlement de SurvivalWorld](https://survivalworld.gitbook.io/survivalworld/la-boite-a-informations/reglement-in-game) interdit les systèmes qui jouent à la place du joueur et les systèmes d'anti-AFK. Le mode Bot peut faire sanctionner votre compte. Pour le mode Assistant, demandez l'avis de l'équipe du serveur.
+> Le [règlement de SurvivalWorld](https://survivalworld.gitbook.io/survivalworld/la-boite-a-informations/reglement-in-game) interdit les systèmes qui jouent à la place du joueur et les systèmes d'anti-AFK. Sans l'accord de l'équipe du serveur, utiliser ce mod peut faire sanctionner votre compte.
 
 ![L'accueil du panneau](docs/images/accueil.jpg)
 
@@ -59,7 +56,7 @@ Deux autres touches, sans affectation au départ, démarrent et mettent en pause
 - Il récolte les stations prêtes en même temps pendant un seul passage. Une station décalée a son propre passage.
 - Il arrose seulement si l'eau ne tient pas jusqu'à la récolte, et revient arroser entre deux récoltes s'il le faut.
 - Il évite le redémarrage quotidien du serveur, et garde un seul seau sur lui le matin si vous le voulez.
-- Il suit aussi ce que vous faites à la main : une récolte ou un semis met à jour les minuteurs.
+- Il tient compte de ce que vous faites à la main : il ne refait pas une station que vous venez de récolter et de semer.
 
 ### Quand quelque chose se passe mal
 

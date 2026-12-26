@@ -1,7 +1,6 @@
 package fr.nix.agribot.core
 
 import fr.nix.agribot.core.bot.ManualAction
-import fr.nix.agribot.core.config.Mode
 import fr.nix.agribot.core.config.Secrets
 import fr.nix.agribot.core.farm.Stage
 import fr.nix.agribot.core.farm.StationStatus
@@ -91,23 +90,6 @@ class StatusTest {
         farm.bot.perform(ManualAction.FillBuckets)
         farm.tick(3)
         assertEquals("agribot.status.manual", status.title.key)
-    }
-
-    @Test
-    fun `le mode assistant annonce la prochaine recolte`() {
-        farm.core.save(farm.core.settings.copy(mode = Mode.ASSISTANT))
-        // La touche « démarrer » n'y fait rien, et ne cache pas ce que l'assistant a à dire
-        assertFalse(farm.bot.start())
-        assertEquals("agribot.problem.assistant_mode", farm.bot.obstacle?.key)
-        assertEquals("agribot.status.assistant", status.title.key)
-        for (name in farm.core.settings.activeStations) {
-            farm.core.ledger.planted(name, "Brocoli")
-            farm.core.ledger.watered(name)
-        }
-        assertEquals("agribot.wait.growth", status.title.key)
-        farm.clock.advance(Duration.ofHours(8))
-        assertEquals("agribot.status.harvest_ready", status.title.key)
-        assertNull(status.until)
     }
 
     @Test

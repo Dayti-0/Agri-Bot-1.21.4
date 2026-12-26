@@ -3,15 +3,14 @@ package fr.nix.agribot.gametest
 import fr.nix.agribot.core.bot.Phase
 import fr.nix.agribot.core.config.BucketSettings
 import fr.nix.agribot.core.config.Homes
-import fr.nix.agribot.core.config.Mode
 import fr.nix.agribot.core.config.ScheduleSettings
+import fr.nix.agribot.core.config.Secrets
 import fr.nix.agribot.core.config.ServerSettings
 import fr.nix.agribot.core.config.Settings
 import fr.nix.agribot.core.config.Station
 import fr.nix.agribot.core.farm.WaitReason
 import fr.nix.agribot.core.game.Click
 import fr.nix.agribot.core.game.Link
-import fr.nix.agribot.core.status
 import fr.nix.agribot.ui.kit.tr
 import fr.nix.agribot.ui.panel.AgriScreen
 import fr.nix.agribot.ui.panel.Tab
@@ -52,7 +51,7 @@ class FarmGameTest {
             context.scenario("arriere-plan") { context.worksBehindThePauseMenu(server) }
             context.scenario("touches") { context.keysAreEnough(server) }
             context.scenario("exclusion") { context.stopsWhenBanned(server) }
-            context.scenario("assistant") { context.assistantOnlyWatches(server) }
+            context.scenario("travail-a-la-main") { context.playerDoesOneStation(server) }
         }
     }
 
@@ -64,8 +63,6 @@ class FarmGameTest {
         buckets = BucketSettings(target = 8, singleInMorning = false),
         schedule = ScheduleSettings(avoidRestart = false, reconnectPauseSeconds = 5),
     )
-
-    private fun Settings.farmSettings(mode: Mode) = farmSettings().copy(mode = mode)
 
     private fun TestDedicatedServerContext.act(action: (MinecraftServer) -> Unit) = runOnServer<RuntimeException> { action(it) }
 
@@ -125,8 +122,11 @@ class FarmGameTest {
         }
     }
 
-    /** Un passage sur des stations prêtes, avec un imprévu : chacune doit être récoltée, semée et arrosée, une seule fois */
-    private fun ClientGameTestContext.sessionWith(server: TestDedicatedServerContext, trouble: () -> Unit) {
+    /**
+     * Un passage sur des stations prêtes, avec un imprévu : chacune doit être récoltée, semée et arrosée, une seule fois.
+     * @param byHand Ce que le joueur fait lui-même avant de démarrer le bot
+     */
+    private fun ClientGameTestContext.sessionWith(server: TestDedicatedServerContext, byHand: () -> Unit = {}, trouble: () -> Unit = {}) {
         var before = emptyList<Pair<Int, Int>>()
         fun work() = farm.stations.values.map { it.harvests to it.plantings }
         server.act {
@@ -135,6 +135,7 @@ class FarmGameTest {
             before = work()
         }
         onClient { core.ledger.forgetStations() }
+        byHand()
         startBot()
         trouble()
         waitForEndOfSession()
@@ -207,6 +208,14 @@ class FarmGameTest {
         onClient {
             checkNothingHeld(it)
             check(it.world != null) { "arrêter le bot ne doit pas quitter le serveur" }
+            core.save(core.settings, Secrets())
+        }
+        // Il manque un réglage : la touche ne démarre rien et dit pourquoi, au-dessus de la barre d'objets
+        input.pressKey(TOGGLE_KEY)
+        photograph("touche-sans-mot-de-passe")
+        onClient {
+            core.save(core.settings, Secrets(password = PASSWORD))
+            check(!core.bot.isRunning) { "le bot a démarré sans mot de passe" }
         }
         input.pressKey(TOGGLE_KEY)
         waitFor({ core.bot.session?.queue?.size == 1 }, 40)
@@ -237,20 +246,23 @@ class FarmGameTest {
         onClient { checkEquals(null, core.bot.stopReason, "raison après lecture") }
     }
 
-    /** Le joueur fait tout lui-même : le mod note ce qu'il voit et n'envoie rien */
-    private fun ClientGameTestContext.assistantOnlyWatches(server: TestDedicatedServerContext) {
-        server.act {
-            farm.stations.values.forEach { it.grow() }
-            farm.commands.clear()
-        }
+    /** Le joueur s'occupe d'une station, bot arrêté : le mod le voit, et le bot ne visite ensuite que les autres */
+    private fun ClientGameTestContext.playerDoesOneStation(server: TestDedicatedServerContext) {
+        onClient { core.stats.reset() }
+        sessionWith(server, byHand = { workByHand(server, "station2") })
+        server.act { checkEquals(listOf("home station1", "home station3"), farm.commands.filter { "station" in it }, "stations visitées par le bot") }
         onClient {
-            resetMod { it.farmSettings(Mode.ASSISTANT) }
-            check(!core.bot.start()) { "le bot ne doit pas démarrer en mode assistant" }
-            checkEquals("agribot.status.assistant", core.status().title.key, "état affiché")
+            val total = core.stats.stats.total
+            checkEquals(3 to 3, total.harvested to total.planted, "récoltes et semis comptés")
         }
+    }
+
+    /** Récolte, semis et arrosage, avec les gestes du joueur et sans aucune aide du mod */
+    private fun ClientGameTestContext.workByHand(server: TestDedicatedServerContext, station: String) {
+        val game = core.game
+        server.act { farm.give(ItemStack(Items.WHEAT_SEEDS, 8), ItemStack(Items.BUCKET, 8)) }
         server.connect().use { connection ->
             connection.clientWorld.waitForChunksDownload()
-            val game = core.game
             waitTicks(20)
             onClient { game.command("login $PASSWORD") }
             waitTicks(20)
@@ -260,12 +272,12 @@ class FarmGameTest {
             waitFor({ game.menu != null }, 100)
             onClient { game.click(13, Click.LEFT) }
             waitFor({ game.link == Link.LOADING }, 100)
-            waitFor({ game.link == Link.ONLINE && game.inventory.any { item -> item?.id == "wheat_seeds" } }, 400)
-            // La touche ne démarre rien et dit pourquoi, au-dessus de la barre d'objets
-            input.pressKey(TOGGLE_KEY)
-            photograph("assistant-touche")
+            waitFor({ game.link == Link.ONLINE && game.inventory[SEEDS]?.id == "wheat_seeds" }, 400)
 
-            onClient { game.command("home station2") }
+            onClient {
+                game.select(SEEDS)
+                game.command("home $station")
+            }
             waitTicks(60)
             onClient { game.useItem() }
             waitFor({ game.menu != null }, 100)
@@ -274,22 +286,34 @@ class FarmGameTest {
             waitTicks(20)
             onClient { game.closeMenu() }
             waitTicks(5)
-            onClient { client ->
-                game.select(game.inventory.indexOfFirst { it?.id == "wheat_seeds" })
-                client.options.sneakKey.isPressed = true
-            }
+
+            onClient { it.options.sneakKey.isPressed = true }
             waitTicks(5)
             onClient { game.useItem() }
             waitTicks(20)
             onClient { it.options.sneakKey.isPressed = false }
-            photograph("assistant")
-            onClient {
-                val total = core.stats.stats.total
-                checkEquals(1 to 1, total.harvested to total.planted, "récoltes et semis vus")
-                check(core.ledger.station("station2").isPlanted) { "le semis n'a pas été noté" }
+
+            onClient { game.select(BUCKETS) }
+            waitTicks(5)
+            onClient { game.command("eau") }
+            waitFor({ game.inventory[BUCKETS]?.id == "water_bucket" }, 100)
+            // Un seau de trop : c'est là que le serveur dit que la station est pleine
+            repeat(FarmServer.BUCKETS_TO_FILL + 1) {
+                onClient { game.useItem() }
+                waitTicks(10)
             }
-            server.act { checkEquals(listOf("login $PASSWORD", "home station2"), farm.commands, "commandes reçues") }
+            photograph("travail-a-la-main")
+
+            onClient {
+                val record = core.ledger.station(station)
+                check(record.harvestedAt > 0 && record.isPlanted && record.wateredAt > 0) { "$station mal suivie : $record" }
+            }
+            server.act {
+                checkEquals(listOf("login $PASSWORD", "home $station", "eau"), farm.commands, "commandes reçues")
+                farm.commands.clear()
+            }
         }
+        waitForDeparture(server)
     }
 
     private fun checkNothingHeld(client: MinecraftClient) = with(client.options) {
@@ -303,5 +327,9 @@ class FarmGameTest {
         // Des touches que le jeu n'utilise pas
         const val TOGGLE_KEY = GLFW.GLFW_KEY_H
         const val PAUSE_KEY = GLFW.GLFW_KEY_K
+
+        // Cases de la barre d'objets du joueur qui travaille à la main
+        const val SEEDS = 0
+        const val BUCKETS = 1
     }
 }

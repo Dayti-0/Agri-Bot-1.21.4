@@ -2,7 +2,6 @@ package fr.nix.agribot.ui.panel
 
 import fr.nix.agribot.core.bot.ManualAction
 import fr.nix.agribot.core.bot.Phase
-import fr.nix.agribot.core.config.Mode
 import fr.nix.agribot.core.farm.Stage
 import fr.nix.agribot.core.farm.StationStatus
 import fr.nix.agribot.core.farm.WaitReason
@@ -34,14 +33,14 @@ class HomePage(panel: AgriScreen) : Page(panel) {
     /** Attente choisie avant le démarrage, en minutes */
     private var delay = 0
 
-    override fun version() = listOf(settings.activeStations, core.problems, settings.mode, core.ledger.wasInterrupted)
+    override fun version() = listOf(settings.activeStations, core.problems, core.ledger.wasInterrupted)
 
     override fun build() = column {
-        if (core.ledger.wasInterrupted && settings.mode == Mode.BOT) interrupted()
+        if (core.ledger.wasInterrupted) interrupted()
         headline()
         if (settings.activeStations.isNotEmpty()) stations()
         totals()
-        if (settings.mode == Mode.BOT) manualActions()
+        manualActions()
     }
 
     /** Réglages à corriger, chacun avec un bouton vers la bonne page */
@@ -80,7 +79,6 @@ class HomePage(panel: AgriScreen) : Page(panel) {
 
     /** Boutons utiles dans l'état actuel */
     private fun controls(): List<Control> = when {
-        settings.mode == Mode.ASSISTANT -> emptyList()
         !bot.isRunning -> listOf(start, startEverything, delayChoice)
         bot.isPaused -> listOf(resume, stop)
         bot.phase == Phase.WAITING -> listOf(leaveNow, pause, stop)
@@ -115,7 +113,7 @@ class HomePage(panel: AgriScreen) : Page(panel) {
         val stations = settings.activeStations.size
         return when {
             session != null && session.skipped.isNotEmpty() -> tr("agribot.home.skipped", session.skipped.joinToString(", "))
-            isSetupNeeded() || stations == 0 || settings.mode == Mode.ASSISTANT -> ""
+            isSetupNeeded() || stations == 0 -> ""
             !bot.isRunning -> firstSession()
             else -> tr("agribot.home.crop", settings.plant.name, stations, TimeText.minutes(settings.plant.growthMinutes(settings.crop.boost)))
         }
