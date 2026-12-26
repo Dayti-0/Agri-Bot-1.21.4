@@ -51,6 +51,9 @@ interface Menu {
 interface Game {
     val link: Link
 
+    /** Nombre d'arrivées sur un serveur : il augmente à chaque connexion et à chaque transfert vers un autre serveur */
+    val arrivals: Int
+
     /** Adresse du serveur actuel, null en solo ou hors ligne */
     val serverAddress: String?
 

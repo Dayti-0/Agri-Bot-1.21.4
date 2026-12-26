@@ -226,6 +226,10 @@ class FarmBot(
         e.text
     } catch (e: BotFailure) {
         e.text
+    } catch (e: Exception) {
+        // Le joueur est là : lui rendre la main sans le déconnecter
+        logger.error("Erreur inattendue pendant une action", e)
+        msg("agribot.error.unexpected", e.javaClass.simpleName)
     }
 
     /** À appeler à chaque tick du jeu */
@@ -400,10 +404,11 @@ class FarmBot(
 
     /** @return true si la visite a réussi */
     private suspend fun visit(session: Session, station: String, first: Boolean): Boolean {
+        val visit = Visit()
         try {
-            val visit = when (session.work) {
-                Work.HARVEST -> stationWork.harvest(station, first)
-                Work.WATER -> stationWork.water(station, first)
+            when (session.work) {
+                Work.HARVEST -> stationWork.harvest(station, first, visit)
+                Work.WATER -> stationWork.water(station, first, visit)
             }
             session.finished(station, visit)
             stationFailures = 0
@@ -413,6 +418,8 @@ class FarmBot(
         } catch (e: StationFailure) {
             stationFailed(session, station, e.text)
             return false
+        } finally {
+            session.count(visit)
         }
     }
 
@@ -481,8 +488,8 @@ class FarmBot(
         when (interruption) {
             // La suite se passe dans waitWhilePaused
             is Interruption.PauseRequested -> Unit
-            is Interruption.BackOnHub -> {
-                journal.warn("agribot.log.back_on_hub")
+            is Interruption.SentAway -> {
+                journal.warn("agribot.log.sent_away")
                 leave()
             }
             is Interruption.Event -> {
@@ -587,7 +594,7 @@ class FarmBot(
 
     private fun describe(interruption: Interruption): Msg = when (interruption) {
         is Interruption.Disconnected -> msg("agribot.error.connection_lost")
-        is Interruption.BackOnHub -> msg("agribot.error.on_hub")
+        is Interruption.SentAway -> msg("agribot.error.sent_away")
         is Interruption.Event -> msg("agribot.notice.event")
         is Interruption.PauseRequested -> msg("agribot.error.cancelled")
     }

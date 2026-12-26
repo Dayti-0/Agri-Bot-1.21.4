@@ -34,21 +34,39 @@ fun <T> checkEquals(expected: T, actual: T, what: String) = check(expected == ac
 /** Agit sur le thread du jeu et attend le résultat */
 fun <T> ClientGameTestContext.onClient(action: (MinecraftClient) -> T): T = computeOnClient<T, RuntimeException> { action(it) }
 
+private val failures = mutableListOf<String>()
+
 /**
- * Déroule un test, puis revient au menu principal comme l'exige Fabric.
- * En cas d'échec, l'état du mod et une capture disent ce qui se passait.
+ * Déroule un test. S'il échoue, l'état du mod et une capture disent ce qui se passait, et les suivants sont joués quand même :
+ * lancer le jeu est long, autant tout apprendre en une fois.
  */
 fun ClientGameTestContext.scenario(name: String, test: () -> Unit) {
     println("=== $name")
     try {
         test()
     } catch (e: Throwable) {
-        println("ECHEC $name : $e")
+        println("ECHEC $name")
+        e.printStackTrace()
+        failures.add("$name : ${e.message}")
         println(onClient { core.diagnostic(emptyList(), Msg::tr) })
         takeScreenshot("echec-$name")
-        throw e
+        onClient {
+            core.bot.stop()
+            core.game.releaseKeys()
+            core.game.disconnect()
+        }
+        waitTicks(2)
     }
     onClient { core.bot.stop() }
+}
+
+/** Termine une série de tests au menu principal, comme l'exige Fabric, et dit lesquels ont échoué */
+fun ClientGameTestContext.endOfScenarios() {
+    setScreen { TitleScreen() }
+    waitTicks(2)
+    val failed = failures.toList()
+    failures.clear()
+    check(failed.isEmpty()) { "Tests en échec :\n${failed.joinToString("\n")}" }
 }
 
 /** Repart de réglages neufs, qui ne mènent à aucun serveur */
@@ -75,11 +93,6 @@ fun ClientGameTestContext.resize(width: Int, height: Int, scale: Int) {
         it.options.guiScale.value = scale
         it.onResolutionChanged()
     }
-    waitTicks(2)
-}
-
-fun ClientGameTestContext.titleScreen() {
-    setScreen { TitleScreen() }
     waitTicks(2)
 }
 

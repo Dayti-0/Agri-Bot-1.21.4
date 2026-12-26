@@ -24,12 +24,16 @@ class Session(val work: Work, stations: List<String>, val startedAt: Instant) {
     // Stations de suite dont la plante n'était pas prête
     private val notReady = mutableListOf<String>()
 
-    fun finished(station: String, visit: Visit) {
-        queue.remove(station)
+    /** Compte ce qui a été fait, même si la visite n'est pas allée au bout */
+    fun count(visit: Visit) {
         if (visit.harvested != null) harvested++
         if (visit.planted != null) planted++
         if (visit.watered) watered++
         profit += (visit.harvested?.revenue ?: 0.0) - (visit.planted?.cost ?: 0.0)
+    }
+
+    fun finished(station: String, visit: Visit) {
+        queue.remove(station)
         if (visit.notReady) notReady.add(station) else notReady.clear()
     }
 

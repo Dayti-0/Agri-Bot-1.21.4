@@ -234,6 +234,12 @@ class AgriScreen(val core: AgriCore, private val parent: Screen?, private val op
 
     override fun children(): List<Element> = dialog?.widgets ?: super.children()
 
+    override fun setFocused(focused: Element?) {
+        // Le jeu active ce qui vient d'être cliqué, même si ce clic a ouvert ou fermé une question : ce bouton n'est plus à l'écran
+        if (focused != null && focused !in children()) return
+        super.setFocused(focused)
+    }
+
     override fun mouseClicked(mouseX: Double, mouseY: Double, button: Int): Boolean {
         // Cliquer ailleurs termine la frappe, avant l'effet du clic : « Démarrer » voit le bon mot de passe
         val typing = area.focused as? Field

@@ -165,9 +165,13 @@ class FarmServer(private val texts: ServerTexts = ServerTexts()) {
 
     private fun leave(player: ServerPlayerEntity) {
         if (isChangingServer) return
-        if (isAtFarm) farmInventory = List(SLOTS) { player.inventory.getStack(it).copy() }
+        if (isAtFarm) keepInventory(player)
         isAtFarm = false
         isLoggedIn = false
+    }
+
+    private fun keepInventory(player: ServerPlayerEntity) {
+        farmInventory = List(SLOTS) { player.inventory.getStack(it).copy() }
     }
 
     private fun logIn(player: ServerPlayerEntity, password: String) {
@@ -175,11 +179,15 @@ class FarmServer(private val texts: ServerTexts = ServerTexts()) {
         tell(player, if (isLoggedIn) "Connexion réussie" else "Mauvais mot de passe")
     }
 
+    /** Renvoie le joueur au hub, comme quand le serveur de jeu redémarre */
+    fun sendToHub() = changeServer(player!!, toFarm = false)
+
     /** Comme un proxy : le client garde sa connexion, mais son monde disparaît le temps du passage */
-    private fun moveToFarm(player: ServerPlayerEntity) {
+    private fun changeServer(player: ServerPlayerEntity, toFarm: Boolean) {
         player.closeHandledScreen()
+        if (isAtFarm) keepInventory(player)
         isChangingServer = true
-        isAtFarm = true
+        isAtFarm = toFarm
         player.networkHandler.reconfigure()
         later(40) {
             server.networkIo!!.connections.map { it.packetListener }.filterIsInstance<ServerConfigurationNetworkHandler>().forEach { it.sendConfigurations() }
@@ -261,7 +269,7 @@ class FarmServer(private val texts: ServerTexts = ServerTexts()) {
     private fun useItem(player: ServerPlayerEntity, hand: Hand): ActionResult {
         val held = player.getStackInHand(hand)
         when {
-            held.isOf(Items.COMPASS) -> if (isLoggedIn && !isAtFarm) openMenu(player, "Serveurs", Items.NETHERITE_AXE) { later(5) { moveToFarm(player) } }
+            held.isOf(Items.COMPASS) -> if (isLoggedIn && !isAtFarm) openMenu(player, "Serveurs", Items.NETHERITE_AXE) { later(5) { changeServer(player, toFarm = true) } }
             // Personne ne verse d'eau dans ce monde
             held.isOf(Items.WATER_BUCKET) || held.isOf(Items.BUCKET) -> player.currentScreenHandler.syncState()
             else -> return ActionResult.PASS

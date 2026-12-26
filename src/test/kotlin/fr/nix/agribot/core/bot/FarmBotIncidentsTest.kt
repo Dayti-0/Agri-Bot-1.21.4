@@ -33,6 +33,54 @@ class FarmBotIncidentsTest {
 
     private fun Farm.waitMinutes(): Long = (bot.plan!!.at - clock.millis()) / 60_000
 
+    /** Une ferme semée par le bot, au moment où il revient la récolter */
+    private fun farmToHarvest(): Farm {
+        val farm = farm()
+        farm.bot.start()
+        farm.finishTour()
+        farm.skipToDeparture()
+        farm.runUntil("départ") { farm.bot.isActing }
+        return farm
+    }
+
+    @Test
+    fun `une recolte et un semis caches par une coupure comptent une seule fois`() {
+        val farm = farmToHarvest()
+        var harvests = 0
+        var sowings = 0
+        farm.server.afterHarvest = { if (++harvests == 2) farm.server.kick("Timed out") }
+        farm.server.afterSowing = { if (++sowings == 3) farm.server.kick("Timed out") }
+        farm.finishTour()
+        assertEquals(3, farm.server.connections - 1, farm.report())
+        assertEquals(List(4) { 1 }, farm.server.stations.map { it.harvests }, farm.report())
+        assertEquals(List(4) { 2 }, farm.server.stations.map { it.plantings }, farm.report())
+
+        val stats = farm.core.stats.stats
+        assertEquals(4 to 8, stats.total.harvested to stats.total.planted, farm.report())
+        assertEquals(4 to 4, stats.recent.last().let { it.harvested to it.planted }, farm.report())
+        assertTrue(farm.core.settings.activeStations.all { farm.core.ledger.station(it).isPlanted }) { farm.report() }
+    }
+
+    @Test
+    fun `un menu ferme par le serveur pendant la recolte ne fait pas revenir a la station`() {
+        val farm = farmToHarvest()
+        farm.server.afterHarvest = { farm.server.forceCloseMenu() }
+        farm.finishTour()
+        assertEquals(8, farm.server.visits.size, farm.report())
+        assertEquals(4, farm.core.stats.stats.total.harvested, farm.report())
+        assertTrue("agribot.log.station_failed" !in farm.journalKeys()) { farm.report() }
+    }
+
+    @Test
+    fun `une recolte refusee fait sauter la station, sans revenir en boucle`() {
+        val farm = farmToHarvest()
+        farm.server.refusesHarvest = true
+        farm.finishTour()
+        assertEquals(4, farm.core.stats.stats.recent.last().skipped, farm.report())
+        assertEquals(0, farm.core.stats.stats.total.harvested)
+        assertTrue(farm.waitMinutes() > 200) { farm.report() }
+    }
+
     @ParameterizedTest
     @ValueSource(ints = [0, 40, 80, 120, 160, 200, 240, 300, 400])
     fun `reprend a la meme station apres une deconnexion, sans revisiter les autres`(ticks: Int) {
@@ -90,14 +138,48 @@ class FarmBotIncidentsTest {
     }
 
     @Test
-    fun `retourne en jeu quand le serveur renvoie au hub`() {
-        val farm = farm()
-        farm.startAndReach(visits = 3)
-        farm.server.sendToHub()
-        farm.runUntil("retour en jeu", maxMinutes = 3) { farm.server.isAtFarm }
+    fun `retourne en jeu quand le serveur renvoie au hub, a n'importe quel moment`() {
+        for (ticks in 0..500 step 10) {
+            val farm = farm(stations = 3)
+            farm.startAndReach(visits = 1)
+            farm.tick(ticks)
+            farm.server.sendToHub()
+            // L'inventaire du hub n'est pas celui de la ferme : ni les graines ni les seaux n'y manquent
+            farm.finishTour()
+            val story = "après $ticks ticks\n${farm.report()}"
+            assertEquals(1, farm.server.connections, story)
+            assertEquals(List(3) { 1 }, farm.server.stations.map { it.plantings }, story)
+            assertTrue(farm.server.stations.all { it.isFull }) { story }
+            assertEquals(3, farm.core.stats.stats.total.planted, story)
+        }
+    }
+
+    @Test
+    fun `une station recoltee qui refuse la graine est retentee, sans inventer de recolte`() {
+        val farm = farmToHarvest()
+        farm.server.afterHarvest = { if (farm.server.placeName == "st1") farm.server.closedPlaces += "st1" }
         farm.finishTour()
-        assertEquals(1, farm.server.connections)
-        assertEquals(List(4) { 1 }, farm.server.stations.map { it.plantings }, farm.report())
+        assertEquals(listOf(2, 1, 2, 2), farm.server.stations.map { it.plantings }, farm.report())
+        assertEquals(1, farm.core.stats.stats.recent.last().skipped)
+
+        farm.server.closedPlaces.clear()
+        farm.server.afterHarvest = {}
+        farm.nextSession()
+        assertEquals(listOf(3, 2, 3, 3), farm.server.stations.map { it.plantings }, farm.report())
+        assertEquals(farm.server.stations.sumOf { it.harvests }, farm.core.stats.stats.total.harvested, farm.report())
+    }
+
+    @Test
+    fun `n'insiste pas quand une plante pousse plus lentement que prevu`() {
+        val farm = farm()
+        farm.server.boost = 0f
+        // Le menu de certaines stations ne montre rien pendant la pousse
+        farm.server.growingShowsNothing = true
+        farm.bot.start()
+        farm.finishTour()
+        val firstTour = farm.server.connections
+        farm.runUntil("récolte", maxMinutes = 900) { farm.server.stations.all { it.harvests == 1 } }
+        assertTrue(farm.server.connections - firstTour <= 8) { "${farm.server.connections - firstTour} connexions pour une récolte\n${farm.report()}" }
     }
 
     @Test

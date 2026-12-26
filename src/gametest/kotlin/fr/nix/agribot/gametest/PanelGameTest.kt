@@ -25,7 +25,7 @@ class PanelGameTest : FabricClientGameTest {
         context.scenario("statistiques") { context.resetNeedsConfirmation() }
         context.scenario("liste-des-serveurs") { context.buttonsInServerList() }
         context.scenario("monde-solo") { context.panelInAWorld() }
-        context.titleScreen()
+        context.endOfScenarios()
     }
 
     /** Chaque page à chaque taille : rien ne se chevauche, rien ne dépasse, tout est traduit */
@@ -129,6 +129,12 @@ class PanelGameTest : FabricClientGameTest {
         click("agribot.stats.reset")
         click("agribot.stats.reset.confirm")
         checkEquals(0, harvested(), "récoltes après avoir confirmé")
+
+        // La question fermée ne réagit plus au clavier
+        onClient { core.stats.harvested(settings().plant) }
+        input.pressKey(GLFW.GLFW_KEY_ENTER)
+        waitTicks(2)
+        checkEquals(1, harvested(), "récoltes après Entrée")
     }
 
     private fun ClientGameTestContext.buttonsInServerList() {

@@ -19,13 +19,13 @@ fun AgriCore.diagnostic(versions: List<String>, translate: (Msg) -> String): Str
         appendLine("=== AgriBot ===")
         versions.forEach(::appendLine)
         appendLine("Date: ${TimeText.date(clock.instant(), zone)} ${TimeText.preciseClock(clock.instant(), zone)}")
-        appendLine("Etat: ${bot.phase} - ${translate(state.title)}${state.detail?.let { " - ${translate(it)}" }.orEmpty()}")
-        problems.forEach { appendLine("A corriger: ${translate(it.text)}") }
+        appendLine("État: ${bot.phase} - ${translate(state.title)}${state.detail?.let { " - ${translate(it)}" }.orEmpty()}")
+        problems.forEach { appendLine("À corriger: ${translate(it.text)}") }
         appendLine()
-        appendLine("=== Reglages ===")
+        appendLine("=== Réglages ===")
         appendLine(JsonStore.GSON.toJson(settings))
         appendLine()
-        appendLine("=== Memoire de la ferme ===")
+        appendLine("=== Mémoire de la ferme ===")
         appendLine(JsonStore.GSON.toJson(ledger.memory))
         appendLine()
         appendLine("=== Journal ===")

@@ -107,6 +107,15 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
     var closedPlaces = mutableSetOf<String>()
     var eauWorks = true
     var announcesFull = true
+    var refusesHarvest = false
+
+    /** Une station vide affiche les mêmes barreaux qu'une station où une plante pousse */
+    var emptyShowsBars = false
+    var growingShowsNothing = false
+
+    /** Appelés dès que le serveur a récolté ou semé, avant que le client ne le sache */
+    var afterHarvest: () -> Unit = {}
+    var afterSowing: () -> Unit = {}
 
     val places = LinkedHashMap<String, FakePlace>()
     val stations: List<FakeStation> get() = places.values.mapNotNull { it.station }
@@ -144,6 +153,8 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
     private var clientCursor: Item? = null
 
     override var link = Link.OFFLINE
+        private set
+    override var arrivals = 0
         private set
     override var serverAddress: String? = null
         private set
@@ -255,6 +266,12 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
         disconnectReason = reason
     }
 
+    /** Le serveur ferme lui-même le menu */
+    fun forceCloseMenu() {
+        closeOnServer()
+        sync()
+    }
+
     fun sendToHub() {
         serverInventory.copyInto(farmInventory)
         transferTo(Zone.HUB)
@@ -334,6 +351,7 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
     }
 
     private fun enter(zone: Zone) {
+        arrivals++
         zoneOfPlayer = zone
         serverMenu = null
         serverCursor = null
@@ -473,10 +491,13 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
     private fun plant(station: FakeStation, slot: Int) {
         val held = serverInventory[slot]
         val plant = Plants.all.find { it.seed == held?.id && it.id == plantSown } ?: return sync()
-        if (station.plant != null || held == null) return sync()
-        station.sow(plant)
-        serverInventory[slot] = held.minusOne()
+        if (held == null) return sync()
+        val isAccepted = station.plant == null
+        if (isAccepted) station.sow(plant)
+        // Refusée, la graine reste en main, sauf une boule de neige : le jeu la lance
+        if (isAccepted || held.id == Items.SNOWBALL) serverInventory[slot] = held.minusOne()
         sync()
+        if (isAccepted) afterSowing()
     }
 
     /** Plante semée : plusieurs plantes utilisent la même graine */
@@ -484,7 +505,8 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
 
     private fun stationMenu(station: FakeStation): Array<Item?> {
         val slots = arrayOfNulls<Item>(27)
-        if (station.isReady) slots[13] = Item(Items.MELON) else if (station.plant != null) slots[13] = Item(Items.IRON_BARS)
+        val hasBars = if (station.plant != null) !growingShowsNothing else emptyShowsBars
+        if (station.isReady) slots[13] = Item(Items.MELON) else if (hasBars) slots[13] = Item(Items.IRON_BARS)
         return slots
     }
 
@@ -536,9 +558,11 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
             ServerMenu.Kind.HUB -> if (menu.slots.getOrNull(slot)?.id == Items.NETHERITE_AXE) return transferTo(Zone.FARM)
             ServerMenu.Kind.STATION -> {
                 val station = places[placeName]?.station
-                if (station != null && menu.slots.getOrNull(slot)?.id == Items.MELON) {
+                if (station != null && !refusesHarvest && menu.slots.getOrNull(slot)?.id == Items.MELON) {
                     station.harvest()
                     menu.slots[slot] = null
+                    sync()
+                    return afterHarvest()
                 }
             }
         }

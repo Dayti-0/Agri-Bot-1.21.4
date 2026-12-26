@@ -18,6 +18,7 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents
 import net.fabricmc.fabric.api.client.message.v1.ClientSendMessageEvents
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents
 import net.fabricmc.fabric.api.client.rendering.v1.HudLayerRegistrationCallback
 import net.fabricmc.fabric.api.client.rendering.v1.IdentifiedLayer
 import net.fabricmc.loader.api.FabricLoader
@@ -57,6 +58,7 @@ object AgriBotClient : ClientModInitializer {
             core.tick()
             hud.tick()
         }
+        ClientPlayConnectionEvents.JOIN.register { _, _, _ -> game.onJoin() }
         ClientReceiveMessageEvents.CHAT.register { message, _, _, _, _ -> core.onMessage(message.string, fromPlayer = true) }
         ClientReceiveMessageEvents.GAME.register { message, overlay -> if (!overlay) core.onMessage(message.string, fromPlayer = false) }
         ClientSendMessageEvents.COMMAND.register { core.onCommand(it) }

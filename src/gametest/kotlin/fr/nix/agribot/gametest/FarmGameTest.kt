@@ -38,10 +38,11 @@ class FarmGameTest : FabricClientGameTest {
             context.onClient { resetMod { it.farmSettings() } }
             context.scenario("cycle-complet") { context.wholeCycle(server) }
             context.scenario("coupure") { context.kickedInTheMiddle(server) }
+            context.scenario("renvoi-au-hub") { context.sentToTheHub(server) }
             context.scenario("arriere-plan") { context.worksBehindThePauseMenu(server) }
             context.scenario("assistant") { context.assistantOnlyWatches(server) }
         }
-        context.titleScreen()
+        context.endOfScenarios()
     }
 
     /** Les délais d'origine du mod, sauf la reconnexion : l'horloge n'avance pas aussi vite que les ticks du test */
@@ -95,34 +96,53 @@ class FarmGameTest : FabricClientGameTest {
         }
     }
 
+    /** Un passage sur des stations prêtes, avec un imprévu : chacune doit être récoltée, semée et arrosée, une seule fois */
+    private fun ClientGameTestContext.sessionWith(server: TestDedicatedServerContext, trouble: () -> Unit) {
+        var before = emptyList<Pair<Int, Int>>()
+        fun work() = farm.stations.values.map { it.harvests to it.plantings }
+        server.act {
+            farm.stations.values.forEach { it.grow() }
+            farm.commands.clear()
+            before = work()
+        }
+        onClient {
+            core.ledger.forgetStations()
+            check(core.bot.start()) { "le bot ne démarre pas : ${core.bot.stopReason}" }
+        }
+        trouble()
+        waitForEndOfSession()
+        server.act {
+            checkEquals(before.map { (harvests, plantings) -> harvests + 1 to plantings + 1 }, work(), "récoltes et semis")
+            checkEquals(List(3) { FarmServer.BUCKETS_TO_FILL }, farm.stations.values.map { it.water }, "eau")
+        }
+        onClient { checkNothingHeld(it) }
+    }
+
     /** Le serveur coupe la connexion en plein travail : le bot revient et finit, sans rien refaire */
-    private fun ClientGameTestContext.kickedInTheMiddle(server: TestDedicatedServerContext) {
-        server.act { farm.stations.values.forEach { it.grow() } }
-        onClient { check(core.bot.start(everything = true)) { "le bot ne démarre pas : ${core.bot.stopReason}" } }
+    private fun ClientGameTestContext.kickedInTheMiddle(server: TestDedicatedServerContext) = sessionWith(server) {
         waitFor({ core.bot.session?.done == 1 }, SESSION_TICKS)
         server.act { farm.player!!.networkHandler.disconnect(Text.literal("Le serveur redémarre")) }
         waitFor({ core.bot.plan?.reason == WaitReason.DISCONNECTED }, 200)
         takeScreenshot("bot-coupure")
-        waitForEndOfSession()
-        server.act { checkEquals(listOf(2, 2, 2), farm.stations.values.map { it.harvests }, "récoltes") }
-        server.act { checkEquals(listOf(2, 2, 2), farm.stations.values.map { it.plantings }, "semis") }
-        onClient { checkNothingHeld(it) }
+    }
+
+    /** Le client garde sa connexion, mais se retrouve au hub avec un autre inventaire : le bot le voit et retourne à la ferme */
+    private fun ClientGameTestContext.sentToTheHub(server: TestDedicatedServerContext) {
+        sessionWith(server) {
+            waitFor({ core.bot.session?.done == 1 }, SESSION_TICKS)
+            waitTicks(30)
+            server.act { farm.sendToHub() }
+        }
+        onClient { check(core.journal.entries.any { it.text.key == "agribot.log.sent_away" }) { "le retour au hub n'a pas été vu" } }
+        server.act { checkEquals(2, farm.commands.count { it.startsWith("login") }, "identifications") }
     }
 
     /** Fenêtre en arrière-plan : le jeu ouvre son menu de pause dès qu'il le peut, et le bot travaille quand même */
-    private fun ClientGameTestContext.worksBehindThePauseMenu(server: TestDedicatedServerContext) {
-        server.act { farm.stations.values.forEach { it.grow() } }
-        onClient { check(core.bot.start(everything = true)) { "le bot ne démarre pas : ${core.bot.stopReason}" } }
+    private fun ClientGameTestContext.worksBehindThePauseMenu(server: TestDedicatedServerContext) = sessionWith(server) {
         waitFor({
             if (it.player != null && it.currentScreen == null) it.openGameMenu(false)
             isWaitingForGrowth() && it.world == null
         }, SESSION_TICKS)
-        server.act {
-            checkEquals(listOf(3, 3, 3), farm.stations.values.map { it.harvests }, "récoltes")
-            checkEquals(listOf(3, 3, 3), farm.stations.values.map { it.plantings }, "semis")
-            checkEquals(List(3) { FarmServer.BUCKETS_TO_FILL }, farm.stations.values.map { it.water }, "eau")
-        }
-        onClient { checkNothingHeld(it) }
     }
 
     /** Le joueur fait tout lui-même : le mod note ce qu'il voit et n'envoie rien */

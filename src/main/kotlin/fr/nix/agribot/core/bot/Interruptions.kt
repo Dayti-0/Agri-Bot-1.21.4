@@ -7,8 +7,8 @@ sealed class Interruption : RuntimeException(null, null, false, false) {
     /** @param reason Texte de l'écran de déconnexion, vide s'il est inconnu */
     class Disconnected(val reason: String) : Interruption()
 
-    /** Le serveur a renvoyé le joueur au hub */
-    class BackOnHub : Interruption()
+    /** Le joueur n'est plus sur le serveur de jeu : renvoyé au hub, le plus souvent */
+    class SentAway : Interruption()
 
     /** Un event a téléporté le joueur. @param announcement Message du serveur, s'il y en a un */
     class Event(val announcement: String) : Interruption()

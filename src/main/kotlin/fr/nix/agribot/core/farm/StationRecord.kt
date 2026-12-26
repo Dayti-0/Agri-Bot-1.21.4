@@ -11,11 +11,13 @@ import java.time.ZoneId
  * Ce que le mod sait d'une station. Les heures sont en millisecondes, 0 quand l'événement n'a jamais été vu.
  *
  * @param plant Plante semée la dernière fois
+ * @param sowingAt Graine envoyée à une station qui semblait vide, sans réponse du serveur à cause d'une coupure. 0 dès qu'elle est connue.
  * @param notReadyAt Dernière visite où la plante n'était pas prête alors qu'elle aurait dû l'être
  * @param failedAt Dernière visite abandonnée ; effacé par la visite réussie suivante
  */
 data class StationRecord(
     val plant: String? = null,
+    val sowingAt: Long = 0,
     val plantedAt: Long = 0,
     val harvestedAt: Long = 0,
     val wateredAt: Long = 0,
@@ -23,7 +25,7 @@ data class StationRecord(
     val failedAt: Long = 0,
 ) {
     /** Une plante pousse, à la connaissance du mod */
-    val isPlanted: Boolean get() = plantedAt > harvestedAt
+    val isPlanted: Boolean get() = plantedAt > 0 && plantedAt >= harvestedAt
 
     /** Plante qui pousse dans la station, ou celle des réglages si elle est inconnue */
     fun plant(settings: Settings): Plant = plant?.let(settings.plantBook::find) ?: settings.plant

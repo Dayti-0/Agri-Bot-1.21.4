@@ -65,7 +65,7 @@ java {
 kotlin {
 	compilerOptions {
 		jvmTarget = JvmTarget.JVM_21
-		// allWarningsAsErrors = true
+		allWarningsAsErrors = true
 	}
 }
 
@@ -99,9 +99,14 @@ jar {
 // Tests du cœur, sans lancer Minecraft : ./gradlew test
 test {
 	useJUnitPlatform()
+	// Plus de tirages pour le test d'endurance : ./gradlew test -Pendurance=200
+	systemProperty "agribot.endurance", findProperty("endurance") ?: 10
 	testLogging {
 		events "failed"
 		exceptionFormat "full"
+	}
+	afterSuite { suite, result ->
+		if (!suite.parent) println "Tests du cœur : ${result.testCount}, en échec : ${result.failedTestCount}"
 	}
 }
 

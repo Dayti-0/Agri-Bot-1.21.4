@@ -1,6 +1,8 @@
 package fr.nix.agribot.core.bot
 
 import fr.nix.agribot.core.farm.Work
+import fr.nix.agribot.core.game.Item
+import fr.nix.agribot.core.game.countOf
 import fr.nix.agribot.core.plant.Plants
 import fr.nix.agribot.core.simulation.Farm
 import fr.nix.agribot.core.simulation.FakeServer
@@ -42,6 +44,36 @@ class FarmCycleTest {
         assertEquals(List(5) { 1 }, farm.server.stations.map { it.harvests }, farm.report())
         assertEquals(List(5) { 2 }, farm.server.stations.map { it.plantings }, farm.report())
         assertEquals(2, farm.server.connections)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["Brocoli", "Ame gelee"])
+    fun `seme une station vide meme si son menu montre des barreaux de fer`(plant: String) {
+        val farm = farm()
+        farm.server.emptyShowsBars = true
+        farm.sow(plant)
+        farm.bot.start()
+        farm.runUntil("premier tour") { farm.bot.phase == Phase.WAITING && farm.bot.plan != null }
+        assertEquals(List(5) { 1 }, farm.server.stations.map { it.plantings }, farm.report())
+    }
+
+    @Test
+    fun `ne lance pas de boule de neige sur une plante qui pousse`() {
+        val farm = farm()
+        farm.sow("Ame gelee")
+        farm.bot.start()
+        farm.runUntil("premier tour") { farm.bot.phase == Phase.WAITING && farm.bot.plan != null }
+        farm.bot.stop()
+        farm.bot.start(everything = true)
+        farm.runUntil("deuxième tour") { farm.bot.phase == Phase.WAITING && farm.bot.plan != null }
+        assertEquals(10, farm.server.visits.size, farm.report())
+        assertEquals(64 - 5, farm.server.carried.countOf("snowball"), farm.report())
+    }
+
+    private fun Farm.sow(plant: String) {
+        server.plantSown = plant
+        server.give(0, Item(Plants.all.first { it.id == plant }.seed, 64))
+        configure { it.copy(crop = it.crop.copy(plant = plant)) }
     }
 
     @Test

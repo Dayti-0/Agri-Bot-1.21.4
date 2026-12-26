@@ -12,7 +12,7 @@ object Versions {
         "Minecraft: ${of("minecraft")}",
         "Fabric Loader: ${of("fabricloader")}, Fabric API: ${of("fabric-api")}, Kotlin: ${of("fabric-language-kotlin")}",
         "Java: ${System.getProperty("java.version")}",
-        "Systeme: ${System.getProperty("os.name")} ${System.getProperty("os.arch")}",
+        "Système: ${System.getProperty("os.name")} ${System.getProperty("os.arch")}",
     )
 
     private fun of(modId: String): String =

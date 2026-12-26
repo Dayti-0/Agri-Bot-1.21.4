@@ -14,19 +14,31 @@ import fr.nix.agribot.core.stats.StatsBook
 import java.time.Clock
 import java.time.ZoneId
 
-/**
- * Ce qui s'est passé pendant la visite d'une station.
- * @param harvested Plante récoltée
- * @param planted Plante semée
- */
-data class Visit(
-    val harvested: Plant? = null,
-    val planted: Plant? = null,
-    val watered: Boolean = false,
+/** Ce qui s'est passé pendant la visite d'une station. Rempli au fur et à mesure : une coupure n'en fait rien perdre. */
+class Visit {
+    /** Plante récoltée */
+    var harvested: Plant? = null
+
+    /** Plante semée */
+    var planted: Plant? = null
+    var watered = false
 
     /** La plante aurait dû être prête, mais ses fruits poussent encore */
-    val notReady: Boolean = false,
-)
+    var notReady = false
+}
+
+/** Ce que le menu d'une station montre de la récolte. */
+private enum class Crop {
+    /** Rien à récolter, et rien n'indique qu'une plante pousse */
+    NONE,
+
+    /** Des barreaux de fer à la place des fruits : ils poussent encore */
+    GROWING,
+    HARVESTED,
+
+    /** Le menu s'est fermé, ou montre toujours les fruits, après le clic : la récolte est peut-être faite, peut-être pas */
+    UNSURE,
+}
 
 /** Travail sur une station : récolter, planter, arroser. */
 class StationWork(
@@ -47,7 +59,7 @@ class StationWork(
      * Récolte ce qui est prêt, replante, et arrose si l'eau ne tient pas jusqu'à la prochaine récolte.
      * @param first Première station depuis la connexion : le serveur répond moins vite
      */
-    suspend fun harvest(station: String, first: Boolean): Visit {
+    suspend fun harvest(station: String, first: Boolean, visit: Visit = Visit()) {
         val plant = controls.settings.plant
         seeds.prepare(plant)
         arrive(station, first)
@@ -58,35 +70,27 @@ class StationWork(
         if (!controls.openMenu(controls.settings.limits.menuAttempts, extraSettleMs = if (first) FIRST_MENU_EXTRA_MS else 0)) {
             throw StationFailure(msg("agribot.error.station_menu", station))
         }
-        val growing = findInMenu(Items.IRON_BARS) != null && findInMenu(Items.MELON) == null
-        val before = ledger.station(station)
-        val harvested = if (collect(station)) before.plant(controls.settings) else null
+        val crop = collect()
         controls.closeMenu()
-        if (harvested != null) {
-            stats.harvested(harvested)
-            ledger.harvested(station)
+        if (crop == Crop.HARVESTED) harvested(station, visit)
+        val unanswered = ledger.station(station).sowingAt
+        sow(plant, station, crop, visit)
+        if (visit.planted == null) when (crop) {
+            // La station refuse aussi la graine : la récolte y est encore
+            Crop.UNSURE -> throw StationFailure(msg("agribot.error.harvest_unconfirmed", station))
+            Crop.HARVESTED -> throw StationFailure(msg("agribot.error.planting_unconfirmed", station))
+            Crop.GROWING, Crop.NONE -> checkGrowth(plant, station, crop, unanswered, visit)
         }
 
-        val planted = if (sow(plant, station, growing, harvested != null)) plant else null
-
-        val expected = before.readyAt(controls.settings, zone)
-        val notReady = growing && planted == null && (expected == null || expected <= clock.instant())
-        if (notReady) {
-            ledger.notReady(station)
-            journal.info("agribot.log.not_ready", station)
-        }
-
-        val needsWater = planner.needsWater(clock.instant(), controls.settings, ledger.station(station))
-        return Visit(harvested, planted, watered = needsWater && pour(station), notReady)
+        if (planner.needsWater(clock.instant(), controls.settings, ledger.station(station))) visit.watered = pour(station)
     }
 
     /** Arrose seulement. */
-    suspend fun water(station: String, first: Boolean): Visit {
+    suspend fun water(station: String, first: Boolean, visit: Visit = Visit()) {
         arrive(station, first)
+        visit.watered = pour(station)
         // Sans aucun seau, revenir dans une minute ne servirait à rien : la station attendra la récolte
-        val watered = pour(station)
-        if (!watered) ledger.failed(station)
-        return Visit(watered = watered)
+        if (!visit.watered) ledger.failed(station)
     }
 
     private suspend fun arrive(station: String, first: Boolean) {
@@ -99,36 +103,50 @@ class StationWork(
         )
     }
 
-    private fun findInMenu(item: String): Int? = controls.chestMenu()?.chest?.slotOf(item)
+    private fun harvested(station: String, visit: Visit, at: Long = clock.millis()) {
+        val plant = ledger.station(station).plant(controls.settings)
+        stats.harvested(plant)
+        ledger.harvested(station, at)
+        visit.harvested = plant
+    }
 
-    /** Clique sur la récolte jusqu'à ce qu'elle disparaisse. @return false s'il n'y avait rien à récolter */
-    private suspend fun collect(station: String): Boolean {
-        var melon = findInMenu(Items.MELON) ?: return false
+    private fun planted(station: String, plant: Plant, visit: Visit, at: Long = clock.millis()) {
+        stats.planted(plant)
+        ledger.planted(station, plant.id, at)
+        visit.planted = plant
+    }
+
+    /** Clique sur la récolte, s'il y en a une, jusqu'à ce qu'elle disparaisse du menu ouvert */
+    private suspend fun collect(): Crop {
+        val menu = controls.chestMenu() ?: return Crop.UNSURE
+        var melon = menu.chest.slotOf(Items.MELON)
+            ?: return if (menu.chest.slotOf(Items.IRON_BARS) != null) Crop.GROWING else Crop.NONE
         repeat(controls.settings.limits.harvestAttempts) {
             controls.click(melon, Click.LEFT, ticks = 6)
             // Tant que le melon est sur le curseur, le serveur n'a pas encore répondu
             controls.waitUntil(TICKS_PER_SECOND) { controls.chestMenu()?.cursor == null }
-            melon = findInMenu(Items.MELON) ?: return true
+            val chest = controls.chestMenu()?.chest ?: return Crop.UNSURE
+            melon = chest.slotOf(Items.MELON) ?: return Crop.HARVESTED
         }
-        journal.warn("agribot.log.harvest_refused", station)
-        return false
+        return Crop.UNSURE
     }
 
     /**
      * Sème une graine, accroupi pour ne pas rouvrir le menu.
-     * L'essai a lieu même si une plante pousse déjà : le serveur refuse alors la graine, et la garder prouve le refus.
-     *
-     * @return true si une graine a été utilisée
+     * L'essai a lieu même si une plante semble pousser : une station occupée refuse la graine, et la garder prouve le refus.
      */
-    private suspend fun sow(plant: Plant, station: String, growing: Boolean, harvested: Boolean): Boolean {
+    private suspend fun sow(plant: Plant, station: String, crop: Crop, visit: Visit) {
+        val record = ledger.station(station)
+        val mayRefuse = crop == Crop.UNSURE || crop == Crop.GROWING && (record.isPlanted || record.sowingAt > 0)
         // Une boule de neige refusée par la station serait lancée et perdue
-        if (growing && plant.seed == Items.SNOWBALL) return false
+        if (mayRefuse && plant.seed == Items.SNOWBALL) return
 
         report(msg("agribot.task.plant", station))
-        repeat(if (harvested) 2 else 1) {
-            val before = seeds.count(plant)
+        val before = seeds.count(plant)
+        repeat(if (crop == Crop.HARVESTED) 2 else 1) {
             try {
                 crouch()
+                if (crop != Crop.GROWING) ledger.sowing(station)
                 game.useItem()
                 controls.wait(4)
             } finally {
@@ -136,19 +154,35 @@ class StationWork(
             }
             controls.wait(10)
             if (controls.waitUntil(TICKS_PER_SECOND) { seeds.count(plant) < before }) {
-                ledger.planted(station, plant.id)
-                stats.planted(plant)
-                return true
+                // La station était vide : la récolte avait réussi sans que le serveur ait eu le temps de le montrer
+                if (crop == Crop.UNSURE || record.isPlanted) harvested(station, visit)
+                return planted(station, plant, visit)
             }
             if (game.menu != null) controls.closeMenu()
             seeds.select(plant)
         }
-        if (harvested) {
-            // La station vient d'être vidée : la graine est sans doute semée, mais rien ne le prouve
-            journal.warn("agribot.log.planting_unconfirmed", station)
-            ledger.planted(station, plant.id)
+        ledger.seedRefused(station)
+    }
+
+    /**
+     * Rien à récolter, et la station refuse la graine : une plante y pousse encore, si le menu ou la mémoire du mod le dit.
+     * @param unanswered Heure du semis précédent, si une coupure en avait caché le résultat
+     */
+    private fun checkGrowth(plant: Plant, station: String, crop: Crop, unanswered: Long, visit: Visit) {
+        if (unanswered > 0) {
+            // Ce semis avait donc réussi. Et si la station n'était pas notée vide, la récolte d'avant avait réussi elle aussi.
+            if (crop == Crop.GROWING && ledger.station(station).isPlanted) harvested(station, visit, unanswered)
+            if (!ledger.station(station).isPlanted) planted(station, plant, visit, unanswered)
         }
-        return false
+        val record = ledger.station(station)
+        if (crop == Crop.NONE && !record.isPlanted) return journal.warn("agribot.log.seed_refused", station)
+
+        // La prévision était peut-être fausse
+        val expected = record.readyAt(controls.settings, zone)
+        if (expected != null && expected > clock.instant()) return
+        visit.notReady = true
+        ledger.notReady(station)
+        journal.info("agribot.log.not_ready", station)
     }
 
     private suspend fun crouch() {

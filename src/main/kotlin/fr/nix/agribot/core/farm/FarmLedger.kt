@@ -17,10 +17,14 @@ class FarmLedger(private val store: JsonStore<FarmMemory>, private val clock: Cl
 
     fun station(name: String): StationRecord = memory.stations[name] ?: StationRecord()
 
-    fun planted(name: String, plant: String) =
-        updateStation(name) { it.copy(plant = plant, plantedAt = clock.millis(), notReadyAt = 0, failedAt = 0) }
+    fun sowing(name: String) = updateStation(name) { it.copy(sowingAt = clock.millis()) }
 
-    fun harvested(name: String) = updateStation(name) { it.copy(harvestedAt = clock.millis(), notReadyAt = 0, failedAt = 0) }
+    fun seedRefused(name: String) = updateStation(name) { it.copy(sowingAt = 0) }
+
+    fun planted(name: String, plant: String, at: Long = clock.millis()) =
+        updateStation(name) { it.copy(plant = plant, sowingAt = 0, plantedAt = at, notReadyAt = 0, failedAt = 0) }
+
+    fun harvested(name: String, at: Long = clock.millis()) = updateStation(name) { it.copy(harvestedAt = at, notReadyAt = 0, failedAt = 0) }
 
     fun watered(name: String) = updateStation(name) { it.copy(wateredAt = clock.millis(), failedAt = 0) }
 

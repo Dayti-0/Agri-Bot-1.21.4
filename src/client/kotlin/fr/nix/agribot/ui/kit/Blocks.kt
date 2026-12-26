@@ -57,10 +57,11 @@ class Grid(private val minCellWidth: Int, private val gap: Int, private val chil
     override fun layout(p: Painter): Int {
         if (children.isEmpty()) return 0
         val columns = ((width + gap) / (minCellWidth + gap)).coerceIn(1, minOf(maxColumns, children.size))
-        val cell = (width - gap * (columns - 1)) / columns
+        // Calculé sur la largeur entière : la dernière colonne finit au pixel près
+        fun left(column: Int) = column * (width + gap) / columns
         var top = y
         for (row in children.chunked(columns)) {
-            top += row.withIndex().maxOf { (column, child) -> child.place(p, x + column * (cell + gap), top, cell) } + gap
+            top += row.withIndex().maxOf { (column, child) -> child.place(p, x + left(column), top, left(column + 1) - gap - left(column)) } + gap
         }
         return top - gap - y
     }

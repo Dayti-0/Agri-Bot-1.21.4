@@ -57,6 +57,14 @@ class MinecraftGame(private val client: MinecraftClient, private val isPanel: (S
             }
         }
 
+    override var arrivals = 0
+        private set
+
+    /** À appeler à chaque arrivée sur un serveur */
+    fun onJoin() {
+        arrivals++
+    }
+
     override val serverAddress: String? get() = client.currentServerEntry?.address?.takeIf { client.world != null }
 
     override val disconnectReason: String? get() = (client.currentScreen as? DisconnectedScreen)?.narratedTitle?.string

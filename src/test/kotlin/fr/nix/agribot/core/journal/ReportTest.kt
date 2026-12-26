@@ -36,7 +36,7 @@ class ReportTest {
     fun `sans reglages, le rapport dit ce qui manque`() {
         farm.core.save(farm.core.settings.copy(stations = emptyList()), Secrets())
         val report = farm.core.diagnostic(emptyList(), Msg::toString)
-        assertTrue("A corriger: agribot.problem.no_station" in report) { report }
-        assertTrue("A corriger: agribot.problem.no_password" in report) { report }
+        assertTrue("À corriger: agribot.problem.no_station" in report) { report }
+        assertTrue("À corriger: agribot.problem.no_password" in report) { report }
     }
 }

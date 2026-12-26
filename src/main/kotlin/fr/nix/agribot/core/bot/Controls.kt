@@ -23,7 +23,7 @@ enum class Watch {
     /** La connexion, pendant l'identification */
     CONNECTION,
 
-    /** La connexion, un retour au hub et les events, pendant le travail à la ferme */
+    /** La connexion, un renvoi au hub et les events, pendant le travail à la ferme */
     FARM,
 }
 
@@ -42,6 +42,11 @@ class Controls(
     val settings: Settings get() = currentSettings()
 
     var watch = Watch.NOTHING
+        set(value) {
+            field = value
+            isTraveling = false
+            arrivals = game.arrivals
+        }
 
     /** Le joueur veut reprendre la main */
     var pauseRequested = false
@@ -49,6 +54,10 @@ class Controls(
     /** Endroit où le bot doit se trouver, null pendant un déplacement voulu */
     private var anchor: Position? = null
     private var ticksWithCompass = 0
+
+    // Un home peut être sur un autre serveur du réseau : pendant une téléportation, en changer est normal
+    private var isTraveling = false
+    private var arrivals = 0
 
     // Certains serveurs ne confirment pas les téléportations : ne l'exiger que si celui-ci le fait
     private var serverConfirmsTeleports = false
@@ -59,6 +68,21 @@ class Controls(
     }
 
     private suspend fun checkSurroundings() {
+        checkConnection()
+        if (watch != Watch.FARM) return
+        checkFarm()
+        if (isTraveling || game.arrivals == arrivals) return
+        // Le joueur vient de changer de serveur, et son inventaire arrive après lui : ne rien conclure de ce qui y manque.
+        // Un event ou une coupure peut encore l'expliquer.
+        repeat(SENT_AWAY_TICKS) {
+            script.nextTick()
+            checkConnection()
+            checkFarm()
+        }
+        throw Interruption.SentAway()
+    }
+
+    private suspend fun checkConnection() {
         var loading = 0
         while (game.link == Link.LOADING) {
             if (++loading > MAX_LOADING_TICKS) throw Interruption.Disconnected("")
@@ -66,13 +90,14 @@ class Controls(
         }
         if (game.link == Link.OFFLINE) throw Interruption.Disconnected(game.disconnectReason.orEmpty())
         if (pauseRequested) throw Interruption.PauseRequested()
-        if (watch == Watch.FARM) {
-            if (signals.forcedTeleport || signals.maybeForcedTeleport && wasMoved()) {
-                throw Interruption.Event(signals.recentMessages.lastOrNull().orEmpty())
-            }
-            ticksWithCompass = if (hasCompass()) ticksWithCompass + 1 else 0
-            if (ticksWithCompass >= COMPASS_TICKS) throw Interruption.BackOnHub()
+    }
+
+    private fun checkFarm() {
+        if (signals.forcedTeleport || signals.maybeForcedTeleport && wasMoved()) {
+            throw Interruption.Event(signals.recentMessages.lastOrNull().orEmpty())
         }
+        ticksWithCompass = if (hasCompass()) ticksWithCompass + 1 else 0
+        if (ticksWithCompass >= COMPASS_TICKS) throw Interruption.SentAway()
     }
 
     /** La boussole du menu des serveurs n'existe qu'au hub */
@@ -105,6 +130,7 @@ class Controls(
         waitForPlayer()
         val from = game.position
         anchor = null
+        isTraveling = true
         signals.teleported = false
         signals.clearRecentMessages()
         game.command("home $home")
@@ -122,9 +148,11 @@ class Controls(
         waitMs(when {
             firstStation -> timings.firstStationExtraMs
             moved(FAR_DISTANCE) -> timings.farTeleportExtraMs
-            else -> 0
+            else -> SETTLE_MS
         })
         anchor = game.position
+        arrivals = game.arrivals
+        isTraveling = false
         return confirmed || !serverConfirmsTeleports
     }
 
@@ -225,6 +253,12 @@ class Controls(
 
         // Une boussole ramassée ou aperçue un instant pendant un transfert ne veut rien dire
         private const val COMPASS_TICKS = 2 * TICKS_PER_SECOND
+
+        /** Après un changement de serveur imprévu : le temps de voir la boussole du hub, ou l'annonce d'un event */
+        private const val SENT_AWAY_TICKS = 4 * TICKS_PER_SECOND
+
+        /** Après une téléportation proche : le temps de recevoir l'inventaire et les blocs autour */
+        private const val SETTLE_MS = 250
 
         private const val TELEPORT_DISTANCE = 2.0
         private const val MOVED_DISTANCE = 8.0
