@@ -13,6 +13,7 @@ import fr.nix.agribot.ui.Notices
 import fr.nix.agribot.ui.ScreenButtons
 import fr.nix.agribot.ui.kit.tr
 import fr.nix.agribot.ui.panel.AgriScreen
+import fr.nix.agribot.ui.panel.Tab
 import net.fabricmc.api.ClientModInitializer
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents
@@ -45,7 +46,7 @@ object AgriBotClient : ClientModInitializer {
         val game = MinecraftGame(client, isPanel = { it is AgriScreen })
         core = AgriCore(FabricLoader.getInstance().configDir, game, Notices(client) { core.settings.alerts }, journal, writer = writer)
 
-        keys = Keys()
+        keys = Keys(client, core) { openPanel(null) }
         val hud = Hud(client, core)
         HudLayerRegistrationCallback.EVENT.register { layers ->
             layers.attachLayerBefore(IdentifiedLayer.CHAT, Identifier.of("agribot", "status")) { context, counter -> hud.render(context, counter.getTickDelta(true)) }
@@ -54,7 +55,7 @@ object AgriBotClient : ClientModInitializer {
 
         ClientTickEvents.START_CLIENT_TICK.register { game.tick() }
         ClientTickEvents.END_CLIENT_TICK.register {
-            keys.tick(core) { openPanel(null) }
+            keys.tick()
             core.tick()
             hud.tick()
         }
@@ -67,7 +68,8 @@ object AgriBotClient : ClientModInitializer {
         ClientLifecycleEvents.CLIENT_STOPPING.register { writer.finish() }
     }
 
-    fun openPanel(parent: Screen?) = client.setScreen(AgriScreen(core, parent, keys.open))
+    /** @param tab Page à montrer, ou la dernière ouverte */
+    fun openPanel(parent: Screen?, tab: Tab? = null) = client.setScreen(AgriScreen(core, parent, keys.open, tab ?: AgriScreen.lastTab))
 
     /**
      * Écrit aussi le journal dans le fichier du mod et dans celui du jeu.

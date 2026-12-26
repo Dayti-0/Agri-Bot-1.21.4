@@ -15,6 +15,8 @@ import net.minecraft.client.gui.screen.Screen
 import net.minecraft.client.gui.screen.TitleScreen
 import net.minecraft.client.gui.widget.ClickableWidget
 import net.minecraft.client.gui.widget.TextFieldWidget
+import net.minecraft.client.option.KeyBinding
+import net.minecraft.client.util.InputUtil
 import org.lwjgl.glfw.GLFW
 
 /** Adresse où rien ne répond : les tests ne doivent jamais joindre le vrai serveur */
@@ -65,6 +67,12 @@ fun ClientGameTestContext.endOfScenarios() {
     setScreen { TitleScreen() }
     waitTicks(2)
     check(failures.isEmpty()) { "Tests en échec :\n${failures.joinToString("\n")}" }
+}
+
+/** Donne une touche à une commande du mod, comme le joueur le ferait dans les options du jeu */
+fun bindKey(client: MinecraftClient, command: String, code: Int) {
+    client.options.allKeys.first { it.translationKey == "agribot.key.$command" }.setBoundKey(InputUtil.Type.KEYSYM.createFromCode(code))
+    KeyBinding.updateKeysByCode()
 }
 
 /** Repart de réglages neufs, qui ne mènent à aucun serveur */

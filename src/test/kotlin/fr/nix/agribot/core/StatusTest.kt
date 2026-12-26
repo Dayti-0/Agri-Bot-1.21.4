@@ -10,6 +10,7 @@ import fr.nix.agribot.core.plant.Plants
 import fr.nix.agribot.core.simulation.FakeServer
 import fr.nix.agribot.core.simulation.Farm
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -57,17 +58,31 @@ class StatusTest {
         farm.core.save(farm.core.settings, Secrets())
         assertEquals("agribot.status.setup", status.title.key)
         assertEquals("agribot.problem.no_password", status.detail?.key)
-        farm.bot.start()
-        assertEquals("agribot.status.stopped", status.title.key)
-        assertEquals(Tone.ERROR, status.tone)
+        assertFalse(farm.bot.start())
+        assertEquals("agribot.problem.no_password", farm.bot.obstacle?.key)
 
+        // Une fois le réglage corrigé, l'essai raté ne laisse aucune trace
         farm.configure()
+        assertNull(farm.bot.obstacle)
+        assertEquals("agribot.status.ready", status.title.key)
         farm.server.captcha = true
         farm.bot.start()
         farm.runUntil("captcha") { farm.bot.attention != null }
         assertEquals("agribot.status.attention" to "agribot.attention.captcha", status.title.key to status.detail?.key)
         farm.bot.pause()
         assertEquals("agribot.status.paused", status.title.key)
+    }
+
+    @Test
+    fun `dit pourquoi le bot s'est arrete, jusqu'a ce que le joueur l'ait lu`() {
+        farm.server.refusesConnection = "Vous êtes banni de ce serveur"
+        farm.bot.start()
+        farm.runUntil("arrêt") { !farm.bot.isRunning }
+        assertEquals("agribot.status.stopped" to Tone.ERROR, status.title.key to status.tone)
+        assertEquals("agribot.error.refused", status.detail?.key)
+
+        farm.bot.forgetStopReason()
+        assertEquals("agribot.status.ready", status.title.key)
     }
 
     @Test
@@ -81,6 +96,9 @@ class StatusTest {
     @Test
     fun `le mode assistant annonce la prochaine recolte`() {
         farm.core.save(farm.core.settings.copy(mode = Mode.ASSISTANT))
+        // La touche « démarrer » n'y fait rien, et ne cache pas ce que l'assistant a à dire
+        assertFalse(farm.bot.start())
+        assertEquals("agribot.problem.assistant_mode", farm.bot.obstacle?.key)
         assertEquals("agribot.status.assistant", status.title.key)
         for (name in farm.core.settings.activeStations) {
             farm.core.ledger.planted(name, "Brocoli")

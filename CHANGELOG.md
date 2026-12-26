@@ -23,6 +23,7 @@ Refonte complète. Les réglages et les statistiques de la version 1 sont repris
 - Le délai avant le départ se choisit sur l'accueil. Il remplace les boutons « +10 min » et « 0 » de la liste des serveurs.
 - L'eau n'est versée que si elle ne tient pas jusqu'à la récolte.
 - Une station qui échoue plusieurs fois est sautée au lieu de bloquer les suivantes.
+- Des déconnexions répétées espacent les retours du bot, qui vous prévient.
 - Un captcha est laissé au joueur : le bot l'appelle et attend.
 - Les réponses automatiques sont désactivées au départ, commencent par `[auto]`, et ne répondent jamais à la question « tu es un bot ? ».
 - Le bot prévient dix secondes avant de prendre la main, et ne sort jamais de lui-même le joueur d'un autre monde.

@@ -1,6 +1,7 @@
 package fr.nix.agribot.ui.panel
 
 import fr.nix.agribot.core.AgriCore
+import fr.nix.agribot.core.Msg
 import fr.nix.agribot.core.Status
 import fr.nix.agribot.core.bot.ManualAction
 import fr.nix.agribot.core.config.Mode
@@ -167,12 +168,12 @@ class AgriScreen(val core: AgriCore, private val parent: Screen?, private val op
         wasActing = isActing
 
         status = core.status()
+        if (tab == Tab.HOME) readReason = core.bot.stopReason
         if ((page.version() ?: Unit) != shownVersion) buildPage()
         refreshHeader()
     }
 
-    /** Aucun réglage n'empêche le bot de démarrer */
-    val canStart: Boolean get() = core.settings.mode == Mode.BOT && core.problems.none { it.blocking }
+    val canStart: Boolean get() = core.bot.obstacle == null
 
     /** L'accueil montre déjà l'état et ses boutons, en plus grand */
     private fun refreshHeader() {
@@ -274,14 +275,22 @@ class AgriScreen(val core: AgriCore, private val parent: Screen?, private val op
         client?.setScreen(null)
     }
 
-    override fun removed() = commitFields()
+    /** Pourquoi le bot s'est arrêté, si l'accueil l'a montré */
+    private var readReason: Msg? = null
+
+    override fun removed() {
+        commitFields()
+        // Lue ici, cette raison n'a plus à rester affichée en jeu
+        if (readReason != null && core.bot.stopReason === readReason) core.bot.forgetStopReason()
+    }
 
     /** Le jeu continue pendant que le panneau est ouvert */
     override fun shouldPause(): Boolean = false
 
     companion object {
         /** Dernière page ouverte : le panneau se rouvre au même endroit */
-        private var lastTab = Tab.HOME
+        var lastTab = Tab.HOME
+            private set
 
         private const val MAX_WIDTH = 600
         private const val MAX_HEIGHT = 400

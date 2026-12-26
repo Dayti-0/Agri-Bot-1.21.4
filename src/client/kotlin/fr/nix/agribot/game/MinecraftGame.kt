@@ -32,6 +32,7 @@ import net.minecraft.registry.Registries
 import net.minecraft.screen.GenericContainerScreenHandler
 import net.minecraft.screen.ScreenHandler
 import net.minecraft.screen.slot.SlotActionType
+import net.minecraft.util.Formatting
 import net.minecraft.client.network.ServerAddress as MinecraftServerAddress
 
 /**
@@ -67,7 +68,12 @@ class MinecraftGame(private val client: MinecraftClient, private val isPanel: (S
 
     override val serverAddress: String? get() = client.currentServerEntry?.address?.takeIf { client.world != null }
 
-    override val disconnectReason: String? get() = (client.currentScreen as? DisconnectedScreen)?.narratedTitle?.string
+    override val disconnectReason: String?
+        get() {
+            val screen = client.currentScreen as? DisconnectedScreen ?: return null
+            // Le titre, « Connexion perdue », n'apprend rien de plus
+            return Formatting.strip(screen.narratedTitle.string.removePrefix(screen.title.string).removePrefix(". "))
+        }
 
     override val playerName: String get() = client.session.username
 

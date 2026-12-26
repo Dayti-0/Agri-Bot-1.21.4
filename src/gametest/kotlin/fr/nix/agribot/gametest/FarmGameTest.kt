@@ -1,5 +1,6 @@
 package fr.nix.agribot.gametest
 
+import fr.nix.agribot.core.bot.Phase
 import fr.nix.agribot.core.config.BucketSettings
 import fr.nix.agribot.core.config.Homes
 import fr.nix.agribot.core.config.Mode
@@ -10,13 +11,19 @@ import fr.nix.agribot.core.config.Station
 import fr.nix.agribot.core.farm.WaitReason
 import fr.nix.agribot.core.game.Click
 import fr.nix.agribot.core.game.Link
+import fr.nix.agribot.core.status
+import fr.nix.agribot.ui.kit.tr
+import fr.nix.agribot.ui.panel.AgriScreen
+import fr.nix.agribot.ui.panel.Tab
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestDedicatedServerContext
 import net.minecraft.client.MinecraftClient
+import net.minecraft.client.gui.screen.TitleScreen
 import net.minecraft.item.ItemStack
 import net.minecraft.item.Items
 import net.minecraft.server.MinecraftServer
 import net.minecraft.text.Text
+import org.lwjgl.glfw.GLFW
 
 /** Le bot travaille pour de vrai sur un serveur Minecraft local, voir [FarmServer]. */
 class FarmGameTest {
@@ -33,11 +40,17 @@ class FarmGameTest {
                 farm.addChest("graines", ItemStack(Items.WHEAT_SEEDS, 64), ItemStack(Items.WHEAT_SEEDS, 64))
                 farm.give(ItemStack(Items.BUCKET, 3))
             }
-            context.onClient { resetMod { it.farmSettings() } }
+            context.onClient {
+                resetMod { it.farmSettings() }
+                bindKey(it, "toggle", TOGGLE_KEY)
+                bindKey(it, "pause", PAUSE_KEY)
+            }
             context.scenario("cycle-complet") { context.wholeCycle(server) }
             context.scenario("coupure") { context.kickedInTheMiddle(server) }
             context.scenario("renvoi-au-hub") { context.sentToTheHub(server) }
             context.scenario("arriere-plan") { context.worksBehindThePauseMenu(server) }
+            context.scenario("touches") { context.keysAreEnough(server) }
+            context.scenario("exclusion") { context.stopsWhenBanned(server) }
             context.scenario("assistant") { context.assistantOnlyWatches(server) }
         }
     }
@@ -59,16 +72,35 @@ class FarmGameTest {
 
     private fun isWaitingForGrowth() = core.bot.session == null && core.bot.plan?.reason == WaitReason.GROWTH
 
+    private fun ClientGameTestContext.startBot() = onClient { check(core.bot.start()) { "le bot ne démarre pas : ${core.bot.obstacle}" } }
+
+    /** Le serveur n'apprend le départ du joueur qu'un instant après le client */
+    private fun ClientGameTestContext.waitForDeparture(server: TestDedicatedServerContext) {
+        repeat(100) {
+            if (server.computeOnServer<Boolean, RuntimeException> { farm.player == null }) return
+            waitTick()
+        }
+        throw AssertionError("le joueur est resté connecté")
+    }
+
+    /** Sans les bulles du jeu, qui annoncent surtout de nouvelles recettes */
+    private fun ClientGameTestContext.photograph(name: String) {
+        onClient { it.toastManager.clear() }
+        waitTicks(2)
+        takeScreenshot(name)
+    }
+
     /** De la connexion à la déconnexion, en passant par le hub, les coffres et chaque station */
     private fun ClientGameTestContext.wholeCycle(server: TestDedicatedServerContext) {
-        onClient { check(core.bot.start()) { "le bot ne démarre pas : ${core.bot.stopReason}" } }
+        startBot()
         waitFor({ core.game.link == Link.ONLINE }, 600)
         waitTicks(20)
-        takeScreenshot("bot-hub")
-        waitFor({ core.bot.session?.done == 1 }, SESSION_TICKS)
-        takeScreenshot("bot-travail")
+        photograph("bot-hub")
+        waitFor({ core.bot.session?.done == 1 && core.bot.task?.key == "agribot.task.water" && core.bot.task?.args?.first() == "station2" }, SESSION_TICKS)
+        photograph("bot-travail")
         waitForEndOfSession()
-        takeScreenshot("bot-attente")
+        waitForDeparture(server)
+        photograph("bot-attente")
 
         server.act {
             for ((name, station) in farm.stations) {
@@ -80,7 +112,6 @@ class FarmGameTest {
             checkEquals(8, farm.countCarried(Items.BUCKET, Items.WATER_BUCKET), "seaux sur le joueur")
             checkEquals(5, farm.countInChest("coffre", Items.BUCKET, Items.WATER_BUCKET), "seaux dans le coffre")
             checkEquals(128 - 3, farm.countCarried(Items.WHEAT_SEEDS) + farm.countInChest("graines", Items.WHEAT_SEEDS), "graines restantes")
-            checkEquals(null, farm.player, "joueur encore connecté")
         }
         onClient {
             val total = core.stats.stats.total
@@ -102,10 +133,8 @@ class FarmGameTest {
             farm.commands.clear()
             before = work()
         }
-        onClient {
-            core.ledger.forgetStations()
-            check(core.bot.start()) { "le bot ne démarre pas : ${core.bot.stopReason}" }
-        }
+        onClient { core.ledger.forgetStations() }
+        startBot()
         trouble()
         waitForEndOfSession()
         server.act {
@@ -120,7 +149,8 @@ class FarmGameTest {
         waitFor({ core.bot.session?.done == 1 }, SESSION_TICKS)
         server.act { farm.player!!.networkHandler.disconnect(Text.literal("Le serveur redémarre")) }
         waitFor({ core.bot.plan?.reason == WaitReason.DISCONNECTED }, 200)
-        takeScreenshot("bot-coupure")
+        onClient { checkEquals("Déconnexion : Le serveur redémarre", core.bot.plan?.detail?.tr(), "raison affichée") }
+        photograph("bot-coupure")
     }
 
     /** Le client garde sa connexion, mais se retrouve au hub avec un autre inventaire : le bot le voit et retourne à la ferme */
@@ -142,6 +172,42 @@ class FarmGameTest {
         }, SESSION_TICKS)
     }
 
+    /** Sans ouvrir le panneau : pause et reprise, puis arrêt et redémarrage au milieu d'un passage */
+    private fun ClientGameTestContext.keysAreEnough(server: TestDedicatedServerContext) = sessionWith(server) {
+        waitFor({ core.bot.session?.done == 1 }, SESSION_TICKS)
+        input.pressKey(PAUSE_KEY)
+        waitFor({ core.bot.phase == Phase.PAUSED }, 40)
+        onClient { checkNothingHeld(it) }
+        photograph("bot-pause")
+        input.pressKey(PAUSE_KEY)
+
+        waitFor({ core.bot.session?.done == 2 }, SESSION_TICKS)
+        input.pressKey(TOGGLE_KEY)
+        waitFor({ !core.bot.isRunning }, 40)
+        waitTicks(40)
+        onClient {
+            checkNothingHeld(it)
+            check(it.world != null) { "arrêter le bot ne doit pas quitter le serveur" }
+        }
+        input.pressKey(TOGGLE_KEY)
+        waitFor({ core.bot.session?.queue?.size == 1 }, 40)
+    }
+
+    /** Compte refusé : insister ne servirait à rien. L'accueil dit pourquoi, et n'en parle plus une fois lu. */
+    private fun ClientGameTestContext.stopsWhenBanned(server: TestDedicatedServerContext) {
+        onClient { core.ledger.forgetStations() }
+        startBot()
+        waitFor({ core.game.link == Link.ONLINE }, 600)
+        server.act { farm.player!!.networkHandler.disconnect(Text.literal("§cVous êtes banni de ce serveur")) }
+        waitFor({ !core.bot.isRunning }, 200)
+        onClient { checkEquals("agribot.error.refused", core.bot.stopReason?.key, "raison de l'arrêt") }
+        setScreen { AgriScreen(core, TitleScreen(), null, Tab.HOME) }
+        photograph("bot-arrete")
+        setScreen { TitleScreen() }
+        waitTicks(2)
+        onClient { checkEquals(null, core.bot.stopReason, "raison après lecture") }
+    }
+
     /** Le joueur fait tout lui-même : le mod note ce qu'il voit et n'envoie rien */
     private fun ClientGameTestContext.assistantOnlyWatches(server: TestDedicatedServerContext) {
         server.act {
@@ -151,6 +217,7 @@ class FarmGameTest {
         onClient {
             resetMod { it.farmSettings(Mode.ASSISTANT) }
             check(!core.bot.start()) { "le bot ne doit pas démarrer en mode assistant" }
+            checkEquals("agribot.status.assistant", core.status().title.key, "état affiché")
         }
         server.connect().use { connection ->
             connection.clientWorld.waitForChunksDownload()
@@ -165,6 +232,9 @@ class FarmGameTest {
             onClient { game.click(13, Click.LEFT) }
             waitFor({ game.link == Link.LOADING }, 100)
             waitFor({ game.link == Link.ONLINE && game.inventory.any { item -> item?.id == "wheat_seeds" } }, 400)
+            // La touche ne démarre rien et dit pourquoi, au-dessus de la barre d'objets
+            input.pressKey(TOGGLE_KEY)
+            photograph("assistant-touche")
 
             onClient { game.command("home station2") }
             waitTicks(60)
@@ -183,7 +253,7 @@ class FarmGameTest {
             onClient { game.useItem() }
             waitTicks(20)
             onClient { it.options.sneakKey.isPressed = false }
-            takeScreenshot("assistant")
+            photograph("assistant")
             onClient {
                 val total = core.stats.stats.total
                 checkEquals(1 to 1, total.harvested to total.planted, "récoltes et semis vus")
@@ -200,5 +270,9 @@ class FarmGameTest {
     private companion object {
         /** Un passage dure environ deux minutes de jeu */
         const val SESSION_TICKS = 20 * 60 * 6
+
+        // Des touches que le jeu n'utilise pas
+        const val TOGGLE_KEY = GLFW.GLFW_KEY_H
+        const val PAUSE_KEY = GLFW.GLFW_KEY_K
     }
 }

@@ -1,6 +1,7 @@
 package fr.nix.agribot.ui
 
 import fr.nix.agribot.core.AgriCore
+import fr.nix.agribot.core.Status
 import fr.nix.agribot.core.config.Mode
 import fr.nix.agribot.core.status
 import fr.nix.agribot.core.time.TimeText
@@ -11,6 +12,7 @@ import fr.nix.agribot.ui.kit.Icon
 import fr.nix.agribot.ui.kit.Painter
 import fr.nix.agribot.ui.kit.Theme
 import fr.nix.agribot.ui.kit.tr
+import fr.nix.agribot.ui.panel.Tab
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents
 import net.fabricmc.fabric.api.client.screen.v1.Screens
 import net.minecraft.client.MinecraftClient
@@ -20,46 +22,56 @@ import net.minecraft.client.gui.screen.Screen
 import net.minecraft.client.gui.screen.multiplayer.MultiplayerScreen
 
 /** Ajoute l'état du bot et ses boutons en haut des écrans du jeu où le joueur en a besoin. */
-class ScreenButtons(private val client: MinecraftClient, private val core: AgriCore, private val openPanel: (Screen) -> Unit) {
+class ScreenButtons(private val client: MinecraftClient, private val core: AgriCore, private val openPanel: (Screen, Tab?) -> Unit) {
     fun register() = ScreenEvents.AFTER_INIT.register { _, screen, _, _ ->
         if (screen is MultiplayerScreen || screen is GameMenuScreen || screen is DisconnectedScreen) attach(screen)
     }
 
+    private var lastBar: Bar? = null
+
+    /** Le jeu repasse ici quand la fenêtre change de taille ou que le joueur revient à l'écran, sans toujours vider l'écran avant. */
     private fun attach(screen: Screen) {
-        val bar = Bar(screen)
-        Screens.getButtons(screen).addAll(bar.buttons)
+        val bar = lastBar?.takeIf { it.screen === screen } ?: Bar(screen)
+        lastBar = bar
+        bar.expire()
+        val buttons = Screens.getButtons(screen)
+        buttons.addAll(bar.buttons.filter { it !in buttons })
         ScreenEvents.beforeRender(screen).register { _, context, mouseX, mouseY, delta -> bar.place(Painter(context, client.textRenderer, mouseX, mouseY, delta)) }
         ScreenEvents.afterRender(screen).register { _, context, mouseX, mouseY, delta -> bar.drawStatus(Painter(context, client.textRenderer, mouseX, mouseY, delta)) }
-        ScreenEvents.afterTick(screen).register { bar.tick() }
+        ScreenEvents.afterTick(screen).register { bar.expire() }
     }
 
-    private inner class Bar(private val screen: Screen) {
+    private inner class Bar(val screen: Screen) {
         private val bot get() = core.bot
-        private var status = core.status()
+        private lateinit var status: Status
+        private var isOutdated = true
 
-        private val panel = Button({ tr("agribot.name") }, Icon.CROP) { openPanel(screen) }
+        private val panel = Button({ tr("agribot.name") }, Icon.CROP) { openPanel(screen, null) }
         // Démarrer coupe la partie en cours : seulement depuis la liste des serveurs
-        private val start = Button({ tr("agribot.button.start") }, Icon.PLAY, ButtonStyle.PRIMARY) { if (!bot.start()) openPanel(screen) }
+        private val start = Button({ tr("agribot.button.start") }, Icon.PLAY, ButtonStyle.PRIMARY) { if (!bot.start()) openPanel(screen, Tab.HOME) }
         private val stop = Button({ tr("agribot.button.stop") }, Icon.STOP, ButtonStyle.DANGER) { bot.stop() }
         private val pause = Button({ tr(if (bot.isPaused) "agribot.button.resume" else "agribot.button.pause") }, Icon.PAUSE) { if (bot.isPaused) bot.resume() else bot.pause() }
 
         /** De droite à gauche */
         val buttons = listOf(panel, start, stop, pause)
 
-        fun tick() {
+        /** Le bot agit après l'écran, et l'ouvre parfois lui-même : son état se lit à la première image qui suit */
+        fun expire() {
+            isOutdated = true
+        }
+
+        private fun update() {
+            isOutdated = false
             status = core.status()
             start.visible = screen is MultiplayerScreen && !bot.isRunning && core.settings.mode == Mode.BOT
             stop.visible = bot.isRunning
             pause.visible = bot.isRunning && screen is GameMenuScreen
         }
 
-        init {
-            tick()
-        }
-
         private var left = 0
 
         fun place(p: Painter) {
+            if (isOutdated) update()
             left = screen.width - MARGIN
             for (button in buttons.filter { it.visible }) {
                 button.refresh()

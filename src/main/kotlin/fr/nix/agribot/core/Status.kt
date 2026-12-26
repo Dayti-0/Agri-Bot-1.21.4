@@ -64,9 +64,10 @@ private fun AgriCore.stopped(): Status {
     val reason = bot.stopReason
     val problem = problems.firstOrNull { it.blocking }
     return when {
-        reason != null -> Status(Tone.ERROR, msg("agribot.status.stopped"), reason)
+        // Sans ce réglage, le bot ne peut pas repartir : c'est le plus utile à savoir
         problem != null -> Status(Tone.WARNING, msg("agribot.status.setup"), problem.text)
         settings.mode == Mode.ASSISTANT -> assistant()
+        reason != null -> Status(Tone.ERROR, msg("agribot.status.stopped"), reason)
         else -> Status(Tone.NEUTRAL, msg("agribot.status.ready"), msg("agribot.status.ready.detail", settings.activeStations.size, settings.plant.name))
     }
 }

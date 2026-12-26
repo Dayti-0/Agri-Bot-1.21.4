@@ -28,13 +28,15 @@ Tout se passe sur le thread du jeu. Seules l'écriture des fichiers (`Background
 
 Le bot s'écrit comme une suite d'instructions : « téléporte-toi, ouvre le menu, clique ». Ce sont des fonctions `suspend`, déroulées par [`TickScript`](../src/main/kotlin/fr/nix/agribot/core/bot/TickScript.kt) : à chaque `nextTick()`, le programme rend la main au jeu et reprend au même endroit au tick suivant. Il n'y a ni machine à états à tenir à jour, ni bibliothèque de coroutines.
 
-Pendant chaque attente, [`Controls`](../src/main/kotlin/fr/nix/agribot/core/bot/Controls.kt) surveille ce qui se passe autour et lève une `Interruption` : déconnexion, retour au hub, event, pause. Les gestes du bot n'ont donc pas à s'en occuper.
+Pendant chaque attente, [`Controls`](../src/main/kotlin/fr/nix/agribot/core/bot/Controls.kt) surveille ce qui se passe autour et lève une `Interruption` : déconnexion, renvoi au hub, event, pause. Les gestes du bot n'ont donc pas à s'en occuper.
+
+SurvivalWorld est un réseau : le client passe d'un serveur à l'autre sans se déconnecter, et son inventaire arrive un peu après lui. `Game.arrivals` compte ces arrivées. En changer pendant une téléportation est normal ; à un autre moment, le joueur a été renvoyé. Le bot ne juge jamais ce qui manque dans l'inventaire juste après une arrivée.
 
 Tout ce qui peut mal tourner remonte à `FarmBot.live()`, qui choisit la suite :
 
 | Exception | Suite |
 | --- | --- |
-| `Interruption` | Selon le cas : pause, retour depuis le hub, reconnexion plus tard |
+| `Interruption` | Selon le cas : pause, retour depuis le hub, reconnexion plus tard. Répétée sans avancer, elle espace les retours et prévient le joueur |
 | `StationFailure` | Nouvel essai, puis reconnexion, puis station sautée |
 | `BotFailure` | Reconnexion, de plus en plus espacée ; arrêt si `fatal` |
 | `PlayerNeeded` | Pause et alerte |
@@ -44,6 +46,8 @@ Une `Session` garde la liste des stations qui restent à visiter. Elle survit au
 ### Quand revenir
 
 [`StationRecord`](../src/main/kotlin/fr/nix/agribot/core/farm/StationRecord.kt) retient des heures, pas des états : semée, récoltée, arrosée. [`Planner`](../src/main/kotlin/fr/nix/agribot/core/farm/Planner.kt) en déduit le prochain départ, avec le boost, la durée de l'eau et le redémarrage du serveur. Changer un réglage change donc aussitôt toutes les prévisions.
+
+Une coupure peut cacher le résultat d'un clic. Le semis est donc noté avant le clic (`sowingAt`), et la visite suivante tranche : si la station refuse une nouvelle graine, c'est qu'il avait réussi. Il est alors compté une seule fois, à la bonne heure. Même principe pour une récolte.
 
 [`FarmWatcher`](../src/main/kotlin/fr/nix/agribot/core/farm/FarmWatcher.kt) remplit la même mémoire quand c'est le joueur qui travaille. Le mode assistant n'est rien d'autre que cela, avec `FarmReminder` pour les alertes.
 
@@ -77,8 +81,11 @@ Le cœur ne produit que des `Msg` : une clé et des valeurs. L'interface les tra
 | Commande | Ce qui est vérifié |
 | --- | --- |
 | `./gradlew test` | Le cœur, sur un serveur simulé et avec une horloge qui avance à la demande |
+| `./gradlew test -Pendurance=200` | Pareil, avec 200 tirages du test d'endurance au lieu de 10 |
 | `./gradlew runClientGameTest` | Le vrai client : interface à la souris et au clavier, bot sur un serveur Minecraft local |
 | `./gradlew runProductionGameTest` | Les mêmes tests avec le jar livré, dans un client installé comme celui d'un joueur |
+
+Le test d'endurance (`EnduranceTest`) fait vivre une ferme pendant six jours et déclenche des incidents au hasard : coupures, redémarrages, renvois au hub, events, captchas, menus qui ne s'ouvrent pas. À la fin, chaque récolte et chaque semis doit être compté exactement une fois.
 
 Le serveur local (`FarmServer`) imite l'identification, le hub et son menu, le passage d'un serveur à l'autre, les homes, les coffres et les stations. Il ne remplace pas un essai sur le vrai serveur : si celui-ci change ses menus ou ses messages, seul un essai le montrera.
 

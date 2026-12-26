@@ -58,6 +58,8 @@ Pendant que le bot travaille, le jeu peut rester en arrière-plan. Un bandeau da
 | Situation | Réaction |
 | --- | --- |
 | Connexion coupée, redémarrage | Il revient et reprend à la station où il en était. |
+| Renvoi au hub | Il retourne sur le serveur de jeu et reprend. |
+| Déconnexions ou renvois répétés | Il espace ses retours et vous prévient. |
 | Serveur injoignable | Il réessaie, de moins en moins souvent. |
 | Une station échoue | Nouvel essai, puis reconnexion, puis il la saute et vous prévient. |
 | Event qui téléporte tout le monde | Il se déconnecte et revient plus tard. |
@@ -92,6 +94,8 @@ Le mot de passe n'est envoyé qu'au serveur configuré. Il est retiré des journ
 Un fichier modifié à la main peut contenir une erreur : seule la valeur impossible est remplacée. Un fichier illisible est gardé sous le nom `.corrompu`, et la dernière sauvegarde le remplace.
 
 ## En cas de problème
+
+Ne gardez pas de boussole dans la barre d'objets : c'est à elle que le bot reconnaît le hub.
 
 La page **Journal** raconte ce que le mod a fait et pourquoi. « Copier un rapport » rassemble les versions, les réglages et les dernières lignes, sans le mot de passe ni la clé, à coller dans un [signalement](https://github.com/Dayti-0/Agri-Bot-1.21.4/issues).
 

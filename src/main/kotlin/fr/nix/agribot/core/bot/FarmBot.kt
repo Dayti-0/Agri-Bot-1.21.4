@@ -93,7 +93,7 @@ class FarmBot(
     var attention: Msg? = null
         private set
 
-    /** Pourquoi le bot s'est arrêté tout seul, jusqu'au prochain démarrage */
+    /** Pourquoi le bot s'est arrêté tout seul, jusqu'au prochain démarrage ou jusqu'à ce que le joueur l'ait lu */
     var stopReason: Msg? = null
         private set
 
@@ -104,6 +104,10 @@ class FarmBot(
 
     /** Le mode assistant n'agit jamais à la place du joueur */
     private val isForbidden: Boolean get() = settings().mode == Mode.ASSISTANT
+
+    /** Ce qui empêche le bot de démarrer, ou null */
+    val obstacle: Msg?
+        get() = if (isForbidden) msg("agribot.problem.assistant_mode") else findProblems(settings(), secrets()).firstOrNull { it.blocking }?.text
 
     // Départ immédiat demandé par le joueur
     private var hurry = false
@@ -122,14 +126,12 @@ class FarmBot(
      *
      * @param delayMinutes Attente avant de commencer
      * @param everything Visiter toutes les stations sans tenir compte de ce que le mod sait d'elles
-     * @return false si un réglage l'empêche de démarrer, voir [stopReason]
+     * @return false si un réglage l'empêche de démarrer, voir [obstacle]
      */
     fun start(delayMinutes: Int = 0, everything: Boolean = false): Boolean {
         if (isRunning) return true
-        val problem = if (isForbidden) msg("agribot.problem.assistant_mode") else findProblems(settings(), secrets()).firstOrNull { it.blocking }?.text
-        if (problem != null) {
-            stopReason = problem
-            journal.warn("agribot.log.cannot_start", problem)
+        obstacle?.let {
+            journal.warn("agribot.log.cannot_start", it)
             return false
         }
 
@@ -180,6 +182,11 @@ class FarmBot(
 
     val isPaused: Boolean get() = controls.pauseRequested
 
+    /** Le joueur a lu pourquoi le bot s'était arrêté */
+    fun forgetStopReason() {
+        stopReason = null
+    }
+
     /** N'attend pas la fin de la pause en cours */
     fun leaveNow() {
         if (phase == Phase.WAITING || attention != null) hurry = true
@@ -201,8 +208,9 @@ class FarmBot(
             phase = Phase.STOPPED
             task = null
             stopReason = problem
-            if (problem != null) journal.warn("agribot.log.manual_action_failed", problem)
-            else journal.info("agribot.log.manual_action_done")
+            if (problem == null) return@start journal.info("agribot.log.manual_action_done")
+            journal.warn("agribot.log.manual_action_failed", problem)
+            notifier.notify(NoticeKind.WARNING, action.title, problem, callPlayer = false)
         }
         return true
     }

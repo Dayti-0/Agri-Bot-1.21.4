@@ -6,9 +6,11 @@ import fr.nix.agribot.ui.kit.tr
 import fr.nix.agribot.ui.panel.AgriScreen
 import fr.nix.agribot.ui.panel.Tab
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext
+import net.minecraft.client.gui.screen.DisconnectedScreen
 import net.minecraft.client.gui.screen.GameMenuScreen
 import net.minecraft.client.gui.screen.TitleScreen
 import net.minecraft.client.gui.screen.multiplayer.MultiplayerScreen
+import net.minecraft.text.Text
 import org.lwjgl.glfw.GLFW
 
 /** Le panneau dans le vrai client, utilisé à la souris et au clavier. */
@@ -19,9 +21,11 @@ class PanelGameTest {
         context.scenario("pages") { context.everyPageFits("fr", photos = true) }
         context.resize(1280, 720, 0)
         context.scenario("saisie") { context.typedTextIsSaved() }
+        context.scenario("clavier") { context.keyboardIsEnough() }
         context.scenario("stations") { context.stationsAreEdited() }
         context.scenario("statistiques") { context.resetNeedsConfirmation() }
         context.scenario("liste-des-serveurs") { context.buttonsInServerList() }
+        context.scenario("boutons-ajoutes") { context.buttonsAreAddedOnce() }
         context.scenario("monde-solo") { context.panelInAWorld() }
     }
 
@@ -102,6 +106,28 @@ class PanelGameTest {
         }
     }
 
+    /** Tab passe d'un élément à l'autre, Espace actionne, Échap referme une question puis le panneau */
+    private fun ClientGameTestContext.keyboardIsEnough() {
+        openPanel(Tab.CONNECTION)
+        type("agribot.connection.address", "localhost:3")
+        input.pressKey(GLFW.GLFW_KEY_TAB)
+        waitTick()
+        onClient { checkEquals("localhost:3", settings().server.address, "adresse après Tab") }
+        input.pressKey(GLFW.GLFW_KEY_SPACE)
+        waitTick()
+        onClient { checkEquals(false, settings().server.useLogin, "identification après Espace") }
+
+        onClient { core.stats.harvested(settings().plant) }
+        openPanel(Tab.STATS)
+        click("agribot.stats.reset")
+        input.pressKey(GLFW.GLFW_KEY_ESCAPE)
+        waitTick()
+        onClient { check(it.currentScreen!!.button(tr("agribot.button.cancel")) == null) { "Échap doit refermer la question" } }
+        input.pressKey(GLFW.GLFW_KEY_ESCAPE)
+        waitTicks(2)
+        onClient { check(it.currentScreen is TitleScreen) { "Échap doit ensuite fermer le panneau" } }
+    }
+
     private fun ClientGameTestContext.stationsAreEdited() {
         fun names() = onClient { settings().stations.map { it.name } }
         openPanel(Tab.STATIONS)
@@ -122,7 +148,10 @@ class PanelGameTest {
     }
 
     private fun ClientGameTestContext.resetNeedsConfirmation() {
-        onClient { core.stats.harvested(settings().plant) }
+        onClient {
+            core.stats.reset()
+            core.stats.harvested(settings().plant)
+        }
         fun harvested() = onClient { core.stats.stats.total.harvested }
         openPanel(Tab.STATS)
         click("agribot.stats.reset")
@@ -141,13 +170,23 @@ class PanelGameTest {
     }
 
     private fun ClientGameTestContext.buttonsInServerList() {
-        onClient { resetMod { it.copy(stations = listOf(Station("serre"))) } }
+        onClient { resetMod() }
         setScreen { MultiplayerScreen(TitleScreen()) }
         waitTicks(5)
+        // Il manque une station : l'accueil dit quoi corriger, quelle que soit la dernière page ouverte
+        click("agribot.button.start")
+        onClient { checkEquals(Tab.HOME, (it.currentScreen as? AgriScreen)?.tab, "page ouverte") }
+        waitTicks(2)
+        takeScreenshot("reglage-manquant")
+        input.pressKey(GLFW.GLFW_KEY_ESCAPE)
+        waitTicks(5)
+
+        onClient { resetMod { it.copy(stations = listOf(Station("serre"))) } }
+        waitTicks(2)
         takeScreenshot("liste-des-serveurs")
         // Aucun serveur ne répond à cette adresse : le bot réessaie, puis le joueur l'arrête
         click("agribot.button.start")
-        onClient { check(core.bot.isRunning) { "le bot doit démarrer : ${core.bot.stopReason}" } }
+        onClient { check(core.bot.isRunning) { "le bot doit démarrer : ${core.bot.obstacle}" } }
         waitFor({ core.bot.plan != null }, 1200)
         waitTicks(5)
         takeScreenshot("serveur-injoignable")
@@ -155,6 +194,29 @@ class PanelGameTest {
         onClient { check(!core.bot.isRunning) { "le bot doit s'arrêter" } }
         click("agribot.name")
         onClient { check(it.currentScreen is AgriScreen) { "le bouton AgriBot doit ouvrir le panneau" } }
+    }
+
+    /** Redimensionner la fenêtre ou revenir du panneau refait l'écran, d'une façon ou d'une autre : nos boutons n'y sont qu'une fois */
+    private fun ClientGameTestContext.buttonsAreAddedOnce() {
+        val screens = onClient { listOf(MultiplayerScreen(TitleScreen()), DisconnectedScreen(TitleScreen(), Text.literal("Connexion perdue"), Text.literal("Serveur plein"))) }
+        for (screen in screens) {
+            fun checkButtons(moment: String) {
+                waitTicks(2)
+                onClient { client ->
+                    val shown = client.currentScreen!!.widgets().count { it.message.string == tr("agribot.name") }
+                    checkEquals(1, shown, "boutons AgriBot $moment, ${screen.javaClass.simpleName}")
+                }
+            }
+            setScreen { screen }
+            checkButtons("à l'ouverture")
+            resize(1000, 600, 2)
+            checkButtons("dans une fenêtre plus petite")
+            resize(1280, 720, 0)
+            click("agribot.name")
+            input.pressKey(GLFW.GLFW_KEY_ESCAPE)
+            checkButtons("de retour du panneau")
+        }
+        takeScreenshot("ecran-de-deconnexion")
     }
 
     private fun ClientGameTestContext.panelInAWorld() {

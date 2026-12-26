@@ -5,7 +5,6 @@ import fr.nix.agribot.core.simulation.FakeServer
 import fr.nix.agribot.core.simulation.Farm
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -189,6 +188,18 @@ class FarmBotIncidentsTest {
             stay = if (server.isAtFarm) stay + 1 else 0
             if (stay == afterTicksAtFarm) trouble()
             tick()
+        }
+    }
+
+    @Test
+    fun `suit un home place sur un autre serveur du reseau`() {
+        for (ticks in listOf(0, 10, 20, 40, 50, 60, 80)) {
+            val farm = farm()
+            farm.server.remotePlaces += farm.server.places.keys.associateWith { ticks }
+            farm.bot.start()
+            farm.finishTour()
+            assertEquals(List(4) { 1 }, farm.server.stations.map { it.plantings }, "$ticks ticks\n${farm.report()}")
+            assertTrue(farm.core.journal.entries.none { it.text.key == "agribot.log.sent_away" }) { "$ticks ticks\n${farm.report()}" }
         }
     }
 
@@ -490,7 +501,7 @@ class FarmBotIncidentsTest {
         val farm = Farm()
         farm.configure()
         assertFalse(farm.bot.start())
-        assertNotNull(farm.bot.stopReason)
+        assertEquals("agribot.problem.no_station", farm.bot.obstacle?.key)
     }
 
     @Test

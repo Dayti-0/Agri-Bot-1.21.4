@@ -240,6 +240,7 @@ class SuppliesTest {
         assertTrue(farm.bot.perform(ManualAction.FillBuckets))
         farm.runUntil("fin de l'action") { !farm.bot.isRunning }
         assertEquals("agribot.error.no_empty_bucket", farm.bot.stopReason?.key)
+        assertEquals(listOf("agribot.action.fill_buckets"), farm.notices.map { it.second.key })
         farm.server.disconnect()
         assertTrue(!farm.bot.perform(ManualAction.FillBuckets))
     }

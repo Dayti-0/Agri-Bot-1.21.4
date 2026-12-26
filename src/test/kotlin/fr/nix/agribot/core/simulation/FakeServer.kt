@@ -106,6 +106,9 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
     var teleportWarmup = 10
     var refusesConnection: String? = null
 
+    /** Lieux sur un autre serveur du réseau : le joueur y passe ce nombre de ticks après l'annonce de la téléportation */
+    val remotePlaces = mutableMapOf<String, Int>()
+
     /** Raison de refuser d'ouvrir le menu d'un lieu */
     var closedPlaces = mutableSetOf<String>()
     var eauWorks = true
@@ -372,7 +375,7 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
         }
     }
 
-    private fun transferTo(zone: Zone) {
+    private fun transferTo(zone: Zone, onArrival: () -> Unit = {}) {
         clientMenu = null
         clientInventory.fill(null)
         link = Link.LOADING
@@ -380,6 +383,7 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
         later(30) {
             link = Link.ONLINE
             enter(zone)
+            onArrival()
             sync()
         }
     }
@@ -412,12 +416,20 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
         val place = places[name] ?: return message("Le home $name n'existe pas")
         later(teleportWarmup) {
             closeOnServer()
-            serverPosition = place.position
-            placeName = name
-            if (place.station != null) visits.add(name)
-            toClient { position = place.position }
             if (confirmsTeleports) message("Téléporté au home: $name")
+            val delay = remotePlaces[name] ?: return@later arriveAt(name, place)
+            later(delay) {
+                serverInventory.copyInto(farmInventory)
+                transferTo(Zone.FARM) { arriveAt(name, place) }
+            }
         }
+    }
+
+    private fun arriveAt(name: String, place: FakePlace) {
+        serverPosition = place.position
+        placeName = name
+        if (place.station != null) visits.add(name)
+        toClient { position = place.position }
     }
 
     private fun fillBuckets() {

@@ -55,8 +55,9 @@ class Controls(
     private var anchor: Position? = null
     private var ticksWithCompass = 0
 
-    // Un home peut être sur un autre serveur du réseau : pendant une téléportation, en changer est normal
+    // Un home peut être sur un autre serveur du réseau : en changer est normal pendant une téléportation, ou juste après son annonce
     private var isTraveling = false
+    private var ticksSinceTeleport = 0
 
     // Dernière arrivée remarquée sur un serveur, et temps passé depuis
     private var arrivals = 0
@@ -68,6 +69,7 @@ class Controls(
     suspend fun nextTick() {
         script.nextTick()
         ticksHere++
+        ticksSinceTeleport++
         if (watch != Watch.NOTHING) checkSurroundings()
         noticeArrival()
     }
@@ -85,12 +87,14 @@ class Controls(
         if (isTraveling || game.arrivals == arrivals) return
         // Le joueur vient de changer de serveur, et son inventaire arrive après lui : ne rien conclure de ce qui y manque.
         // Un event ou une coupure peut encore l'expliquer.
+        val isLateTeleport = ticksSinceTeleport < LATE_TELEPORT_TICKS
         repeat(SENT_AWAY_TICKS) {
             script.nextTick()
             checkConnection()
             checkFarm()
         }
-        throw Interruption.SentAway()
+        if (!isLateTeleport) throw Interruption.SentAway()
+        anchor = game.position
     }
 
     private suspend fun checkConnection() {
@@ -173,6 +177,7 @@ class Controls(
         waitForInventory()
         anchor = game.position
         isTraveling = false
+        ticksSinceTeleport = 0
         return confirmed || !serverConfirmsTeleports
     }
 
@@ -276,6 +281,9 @@ class Controls(
 
         /** Après un changement de serveur imprévu : le temps de voir la boussole du hub, ou l'annonce d'un event */
         private const val SENT_AWAY_TICKS = 4 * TICKS_PER_SECOND
+
+        /** Un serveur peut annoncer la téléportation avant de changer le joueur de serveur */
+        private const val LATE_TELEPORT_TICKS = 3 * TICKS_PER_SECOND
         private const val INVENTORY_TICKS = 2 * TICKS_PER_SECOND
 
         /** Après une téléportation proche : le temps de recevoir l'inventaire et les blocs autour */
