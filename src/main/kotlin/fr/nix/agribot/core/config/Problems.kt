@@ -4,7 +4,7 @@ import fr.nix.agribot.core.Msg
 import fr.nix.agribot.core.msg
 
 /** Page des réglages où un problème se corrige. */
-enum class SettingsPage { STATIONS, CROP, CHESTS, CONNECTION, AUTO_REPLY }
+enum class SettingsPage { STATIONS, CROP, CONNECTION, AUTO_REPLY }
 
 /**
  * Un réglage à corriger.
@@ -23,7 +23,5 @@ fun findProblems(settings: Settings, secrets: Secrets): List<Problem> = buildLis
     if (settings.mode == Mode.ASSISTANT) return@buildList
 
     if (settings.server.useLogin && secrets.password.isBlank()) blocking("no_password", SettingsPage.CONNECTION)
-    if (settings.homes.buckets.isBlank()) warning("no_bucket_chest", SettingsPage.CHESTS)
-    if (settings.homes.seeds.isBlank()) warning("no_seed_chest", SettingsPage.CHESTS)
     if (settings.autoReply.enabled && secrets.apiKey.isBlank()) warning("no_api_key", SettingsPage.AUTO_REPLY)
 }.sortedByDescending { it.blocking }

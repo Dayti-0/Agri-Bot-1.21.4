@@ -11,8 +11,9 @@ class FarmLedger(private val store: JsonStore<FarmMemory>, private val clock: Cl
     var memory: FarmMemory = store.load()
         private set
 
-    /** Le bot travaillait quand le jeu a été fermé */
-    val wasInterrupted: Boolean = memory.running
+    /** Le bot travaillait quand le jeu a été fermé, et n'a pas été relancé depuis */
+    var wasInterrupted: Boolean = memory.running
+        private set
 
     fun station(name: String): StationRecord = memory.stations[name] ?: StationRecord()
 
@@ -27,7 +28,10 @@ class FarmLedger(private val store: JsonStore<FarmMemory>, private val clock: Cl
 
     fun failed(name: String) = updateStation(name) { it.copy(failedAt = clock.millis()) }
 
-    fun setRunning(running: Boolean) = update { it.copy(running = running) }
+    fun setRunning(running: Boolean) {
+        wasInterrupted = false
+        update { it.copy(running = running) }
+    }
 
     /** Suit une station renommée ou supprimée dans les réglages */
     fun renameStations(before: List<String>, after: List<String>) = update { memory ->

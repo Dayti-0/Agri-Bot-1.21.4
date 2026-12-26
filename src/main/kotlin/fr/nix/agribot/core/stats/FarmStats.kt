@@ -77,7 +77,7 @@ class StatsBook(private val store: JsonStore<FarmStats>, private val clock: Cloc
 }
 
 /** Remplace les valeurs impossibles d'un fichier modifié à la main. */
-@Suppress("UNCHECKED_CAST", "UNNECESSARY_SAFE_CALL")
+@Suppress("UNCHECKED_CAST", "SENSELESS_COMPARISON")
 fun FarmStats.repaired(repairs: MutableList<String>): FarmStats {
     val validPlants = (plants as Map<String, PlantTotals?>).filterValues {
         it != null && it.harvested >= 0 && it.planted >= 0 && it.revenue.isFinite() && it.cost.isFinite()

@@ -1,0 +1,177 @@
+package fr.nix.agribot.gametest
+
+import fr.nix.agribot.core.config.Settings
+import fr.nix.agribot.core.config.Station
+import fr.nix.agribot.ui.kit.tr
+import fr.nix.agribot.ui.panel.AgriScreen
+import fr.nix.agribot.ui.panel.Tab
+import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest
+import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext
+import net.minecraft.client.gui.screen.GameMenuScreen
+import net.minecraft.client.gui.screen.TitleScreen
+import net.minecraft.client.gui.screen.multiplayer.MultiplayerScreen
+import org.lwjgl.glfw.GLFW
+
+/** Le panneau dans le vrai client, utilisé à la souris et au clavier. */
+class PanelGameTest : FabricClientGameTest {
+    override fun runTest(context: ClientGameTestContext) {
+        context.onClient { resetMod() }
+        context.scenario("anglais") { context.everyPageFits("en", photos = false) }
+        context.useLanguage("fr_fr")
+        context.scenario("pages") { context.everyPageFits("fr", photos = true) }
+        context.resize(1280, 720, 0)
+        context.scenario("saisie") { context.typedTextIsSaved() }
+        context.scenario("stations") { context.stationsAreEdited() }
+        context.scenario("statistiques") { context.resetNeedsConfirmation() }
+        context.scenario("liste-des-serveurs") { context.buttonsInServerList() }
+        context.scenario("monde-solo") { context.panelInAWorld() }
+        context.titleScreen()
+    }
+
+    /** Chaque page à chaque taille : rien ne se chevauche, rien ne dépasse, tout est traduit */
+    private fun ClientGameTestContext.everyPageFits(language: String, photos: Boolean) {
+        val farm = onClient { demoFarm(core.game, isGrowing = false) }
+        for ((width, height, scale) in SIZES) {
+            resize(width, height, scale)
+            for (tab in Tab.entries) {
+                setScreen { AgriScreen(farm, null, null, tab) }
+                waitTicks(2)
+                val name = "$language-${width}x$height-$scale-${tab.name.lowercase()}"
+                var page = 0
+                do {
+                    if (photos) takeScreenshot("$name-$page")
+                    onClient { it.currentScreen!!.checkLayout(name) }
+                } while (scrollOnePage() && ++page < MAX_PAGES)
+            }
+        }
+        if (photos) {
+            // Le bot attend la prochaine récolte
+            val waiting = onClient { demoFarm(core.game, isGrowing = true).apply { bot.start(); repeat(2) { tick() } } }
+            setScreen { AgriScreen(waiting, null, null, Tab.HOME) }
+            waitTicks(2)
+            takeScreenshot("$language-attente")
+        }
+        setScreen { null }
+    }
+
+    /** @return false si la page est déjà en bas */
+    private fun ClientGameTestContext.scrollOnePage(): Boolean {
+        fun position() = onClient { it.currentScreen!!.scrollArea()!!.position }
+        val before = position()
+        onClient { client -> client.currentScreen!!.scrollArea()!!.let { it.position += it.getNavigationFocus().height() - 20 } }
+        waitTicks(2)
+        return position() > before
+    }
+
+    private fun ClientGameTestContext.openPanel(tab: Tab) {
+        setScreen { AgriScreen(core, TitleScreen(), null, tab) }
+        waitTicks(2)
+    }
+
+    private fun settings(): Settings = core.settings
+
+    private fun ClientGameTestContext.typedTextIsSaved() {
+        openPanel(Tab.CONNECTION)
+        type("agribot.connection.address", "localhost:2")
+        onClient { checkEquals(NO_SERVER, settings().server.address, "adresse pendant la frappe") }
+        // Cliquer ailleurs termine la frappe
+        click("agribot.tab.crop")
+        onClient { checkEquals("localhost:2", settings().server.address, "adresse") }
+
+        type("agribot.crop.boost", "31,5")
+        input.pressKey(GLFW.GLFW_KEY_ENTER)
+        onClient { checkEquals(31.5f, settings().crop.boost, "boost") }
+        type("agribot.crop.boost", "beaucoup")
+        input.pressKey(GLFW.GLFW_KEY_ENTER)
+        waitTick()
+        takeScreenshot("valeur-impossible")
+        onClient { checkEquals(31.5f, settings().crop.boost, "boost après une valeur impossible") }
+
+        click("agribot.tab.connection")
+        type("agribot.connection.password", "nouveau-mot")
+        takeScreenshot("mot-de-passe")
+        // Fermer le panneau garde aussi ce qui est tapé
+        input.pressKey(GLFW.GLFW_KEY_ESCAPE)
+        waitTicks(2)
+        onClient {
+            checkEquals("nouveau-mot", core.secrets.password, "mot de passe")
+            check(it.currentScreen is TitleScreen) { "Échap doit fermer le panneau" }
+        }
+    }
+
+    private fun ClientGameTestContext.stationsAreEdited() {
+        fun names() = onClient { settings().stations.map { it.name } }
+        openPanel(Tab.STATIONS)
+        click("agribot.stations.add")
+        input.typeChars("serre")
+        input.pressKey(GLFW.GLFW_KEY_ENTER)
+        checkEquals(listOf("serre"), names(), "station ajoutée au clavier")
+
+        type("agribot.stations.last", "3")
+        input.pressKey(GLFW.GLFW_KEY_ENTER)
+        clickOn("ajouter la série") { it.button(tr("agribot.stations.add_series", 3)) }
+        checkEquals(listOf("serre", "station1", "station2", "station3"), names(), "série ajoutée")
+        takeScreenshot("stations-ajoutees")
+
+        clickOn("descendre la première") { it.button(tr("agribot.stations.down")) }
+        clickOn("supprimer la première") { it.button(tr("agribot.stations.remove")) }
+        checkEquals(listOf("serre", "station2", "station3"), names(), "stations après déplacement et suppression")
+    }
+
+    private fun ClientGameTestContext.resetNeedsConfirmation() {
+        onClient { core.stats.harvested(settings().plant) }
+        fun harvested() = onClient { core.stats.stats.total.harvested }
+        openPanel(Tab.STATS)
+        click("agribot.stats.reset")
+        takeScreenshot("confirmation")
+        click("agribot.button.cancel")
+        checkEquals(1, harvested(), "récoltes après avoir annulé")
+        click("agribot.stats.reset")
+        click("agribot.stats.reset.confirm")
+        checkEquals(0, harvested(), "récoltes après avoir confirmé")
+    }
+
+    private fun ClientGameTestContext.buttonsInServerList() {
+        onClient { resetMod { it.copy(stations = listOf(Station("serre"))) } }
+        setScreen { MultiplayerScreen(TitleScreen()) }
+        waitTicks(5)
+        takeScreenshot("liste-des-serveurs")
+        // Aucun serveur ne répond à cette adresse : le bot réessaie, puis le joueur l'arrête
+        click("agribot.button.start")
+        onClient { check(core.bot.isRunning) { "le bot doit démarrer : ${core.bot.stopReason}" } }
+        waitFor({ core.bot.plan != null }, 1200)
+        waitTicks(5)
+        takeScreenshot("serveur-injoignable")
+        click("agribot.button.stop")
+        onClient { check(!core.bot.isRunning) { "le bot doit s'arrêter" } }
+        click("agribot.name")
+        onClient { check(it.currentScreen is AgriScreen) { "le bouton AgriBot doit ouvrir le panneau" } }
+    }
+
+    private fun ClientGameTestContext.panelInAWorld() {
+        worldBuilder().create().use { world ->
+            world.clientWorld.waitForChunksDownload()
+            input.pressKey(GLFW.GLFW_KEY_J)
+            waitTicks(2)
+            onClient { check(it.currentScreen is AgriScreen) { "J doit ouvrir le panneau" } }
+            takeScreenshot("panneau-en-jeu")
+            input.pressKey(GLFW.GLFW_KEY_J)
+            waitTicks(2)
+            onClient { check(it.currentScreen == null) { "J doit refermer le panneau" } }
+
+            setScreen { GameMenuScreen(true) }
+            waitTicks(3)
+            takeScreenshot("menu-pause")
+            onClient { it.currentScreen!!.checkLayout("menu de pause") }
+            click("agribot.name")
+            onClient { check(it.currentScreen is AgriScreen) { "le bouton du menu de pause doit ouvrir le panneau" } }
+            setScreen { null }
+        }
+    }
+
+    private companion object {
+        /** Taille de la fenêtre et taille d'interface, 0 pour la plus grande possible */
+        val SIZES = listOf(Triple(640, 480, 2), Triple(854, 480, 2), Triple(1920, 1080, 4), Triple(1920, 1080, 3), Triple(1920, 1080, 2))
+        const val MAX_PAGES = 8
+    }
+}

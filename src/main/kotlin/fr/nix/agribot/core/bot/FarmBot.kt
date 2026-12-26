@@ -214,7 +214,7 @@ class FarmBot(
             ManualAction.FillBuckets -> if (!buckets.refill()) throw BotFailure(msg("agribot.error.no_empty_bucket"))
             ManualAction.FetchSeeds -> {
                 val home = settings().homes.seeds
-                if (home.isBlank()) throw BotFailure(msg("agribot.problem.no_seed_chest"))
+                if (home.isBlank()) throw BotFailure(msg("agribot.error.no_seed_chest"))
                 seeds.fetch(home, settings().plant)
             }
             is ManualAction.VisitStation -> stationWork.harvest(action.station, first = true)

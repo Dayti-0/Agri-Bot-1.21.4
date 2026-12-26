@@ -41,6 +41,18 @@ object TimeText {
         return "${pad(time.hour)}:${pad(time.minute)}"
     }
 
+    /** Heure locale à la seconde près : "14:05:09" */
+    fun preciseClock(instant: Instant, zone: ZoneId): String = "${clock(instant, zone)}:${pad(instant.atZone(zone).second)}"
+
+    /** Jour : "26/12/2026" */
+    fun date(instant: Instant, zone: ZoneId): String = "${day(instant, zone)}/${instant.atZone(zone).year}"
+
+    /** Jour sans l'année : "26/12" */
+    fun day(instant: Instant, zone: ZoneId): String {
+        val date = instant.atZone(zone)
+        return "${pad(date.dayOfMonth)}/${pad(date.monthValue)}"
+    }
+
     /** Minute de la journée : 340 -> "05:40" */
     fun clock(minuteOfDay: Int): String = "${pad(minuteOfDay / 60)}:${pad(minuteOfDay % 60)}"
 

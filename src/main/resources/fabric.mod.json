@@ -2,24 +2,19 @@
 	"schemaVersion": 1,
 	"id": "agribot",
 	"version": "${version}",
-	"name": "Agri Bot",
-	"description": "Bot de farming automatique pour Minecraft",
+	"name": "AgriBot",
+	"description": "Bot de récolte et assistant pour les stations de croissance de SurvivalWorld.",
 	"authors": [
 		"Nix"
 	],
 	"contact": {
-		"sources": "https://github.com/Dayti-0/Agri-Bot-1.21.4"
+		"sources": "https://github.com/Dayti-0/Agri-Bot-1.21.4",
+		"issues": "https://github.com/Dayti-0/Agri-Bot-1.21.4/issues"
 	},
 	"license": "CC0-1.0",
 	"icon": "assets/agribot/icon.png",
-	"environment": "*",
+	"environment": "client",
 	"entrypoints": {
-		"main": [
-			{
-				"value": "fr.nix.agribot.AgriBot",
-				"adapter": "kotlin"
-			}
-		],
 		"client": [
 			{
 				"value": "fr.nix.agribot.AgriBotClient",
@@ -28,17 +23,16 @@
 		]
 	},
 	"mixins": [
-		"agribot.mixins.json",
 		{
-			"config": "agribot.client.mixins.json",
+			"config": "agribot.mixins.json",
 			"environment": "client"
 		}
 	],
 	"depends": {
-		"fabricloader": ">=0.18.4",
-		"minecraft": "~1.21.4",
+		"minecraft": "${minecraft}",
 		"java": ">=21",
-		"fabric-api": "*",
-		"fabric-language-kotlin": "*"
+		"fabricloader": ">=${loader}",
+		"fabric-api": ">=${fabric_api}",
+		"fabric-language-kotlin": ">=${fabric_kotlin}"
 	}
 }
