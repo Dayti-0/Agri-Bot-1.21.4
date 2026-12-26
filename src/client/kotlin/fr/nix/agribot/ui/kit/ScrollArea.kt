@@ -28,6 +28,9 @@ class ScrollArea : AbstractParentElement(), Drawable, Selectable {
     private var target = 0f
     private var draggedFrom: Float? = null
 
+    /** À la prochaine image, quand la place de chacun est connue, montrer l'élément actif en entier */
+    private var mustReveal = false
+
     private val maxScroll: Int get() = (contentHeight - height).coerceAtLeast(0)
 
     /** Position de défilement, à garder pour revenir au même endroit */
@@ -51,9 +54,9 @@ class ScrollArea : AbstractParentElement(), Drawable, Selectable {
         focused = null
         content = block
         elements = block.widgets
-        // La même page, refaite après un changement : le joueur garde sa place
+        // La même page, refaite après un changement : le joueur garde sa place, et la page ne défile pas
         val same = elements.getOrNull(focusedIndex)
-        if (same != null && elements.size == before.size && same.javaClass == before[focusedIndex].javaClass) focused = same
+        if (same != null && elements.size == before.size && same.javaClass == before[focusedIndex].javaClass) super.setFocused(same)
     }
 
     /** Champs de texte de la page, pour enregistrer ce qui est en cours de frappe */
@@ -72,6 +75,10 @@ class ScrollArea : AbstractParentElement(), Drawable, Selectable {
             position = maxScroll.toFloat()
             content.place(painter, x + PADDING, y + PADDING - scroll.roundToInt(), width - 2 * PADDING - BAR)
         }
+        if (mustReveal) {
+            mustReveal = false
+            (focused as? ClickableWidget)?.let(::reveal)
+        }
         painter.clip(x, y, width, height) { content.draw(painter) }
         if (maxScroll > 0) drawBar(painter)
     }
@@ -89,11 +96,19 @@ class ScrollArea : AbstractParentElement(), Drawable, Selectable {
         target = value.coerceIn(0f, maxScroll.toFloat())
     }
 
-    /** Fait apparaître un élément choisi au clavier */
+    /** Défile juste assez pour montrer cet élément en entier */
     private fun reveal(widget: ClickableWidget) {
-        val above = widget.y - (y + MARGIN)
-        val below = widget.bottom - (y + height - MARGIN)
+        // Là où il sera une fois le défilement en cours terminé
+        val top = widget.y + scroll - target
+        val above = top - (y + MARGIN)
+        val below = top + widget.height - (y + height - MARGIN)
         if (above < 0) scrollTo(target + above) else if (below > 0) scrollTo(target + below)
+    }
+
+    /** Active un champ que le joueur n'a pas choisi lui-même, et fait défiler la page jusqu'à lui */
+    fun focusOn(field: Field) {
+        focused = field
+        mustReveal = true
     }
 
     override fun children(): List<Element> = elements
@@ -150,7 +165,8 @@ class ScrollArea : AbstractParentElement(), Drawable, Selectable {
         // Le jeu active ce qui vient d'être cliqué, même si le clic a refait la page : l'ancien bouton n'y est plus
         if (focused != null && focused !in elements || focused === this.focused) return
         super.setFocused(focused)
-        if (focused is ClickableWidget) reveal(focused)
+        // Choisi à la souris, il est déjà sous les yeux du joueur : la page ne bouge pas sous son curseur
+        if (focused != null && MinecraftClient.getInstance().navigationType.isKeyboard) mustReveal = true
     }
 
     /** Quitter la zone quitte aussi le champ en cours de frappe */

@@ -128,7 +128,7 @@ class AgriScreen(val core: AgriCore, private val parent: Screen?, private val op
     /** Place le curseur dans un champ de la page */
     fun type(field: Field) {
         focused = area
-        area.focused = field
+        area.focusOn(field)
     }
 
     /** Touche qui ouvre le panneau, telle que le joueur l'a réglée */

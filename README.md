@@ -14,7 +14,7 @@ Mod Fabric pour Minecraft 1.21.4 qui s'occupe des stations de croissance de Surv
 ## Installer
 
 1. Installer [Fabric Loader](https://fabricmc.net/use/installer/) 0.18.4 ou plus récent pour **Minecraft 1.21.4**.
-2. Mettre dans le dossier `mods` : [Fabric API](https://modrinth.com/mod/fabric-api) 0.119.4 ou plus récent, [Fabric Language Kotlin](https://modrinth.com/mod/fabric-language-kotlin) 1.13.8 ou plus récent, et `agribot-2.0.0.jar`.
+2. Mettre dans le dossier `mods` : [Fabric API](https://modrinth.com/mod/fabric-api) 0.119.4 ou plus récent, [Fabric Language Kotlin](https://modrinth.com/mod/fabric-language-kotlin) 1.13.8 ou plus récent, et le `.jar` d'AgriBot.
 
 Le `.jar` du mod se trouve sur GitHub : onglet **Actions**, dernier « Build » réussi, fichier `agribot` en bas de la page. Prendre celui qui ne finit pas par `-sources`.
 
