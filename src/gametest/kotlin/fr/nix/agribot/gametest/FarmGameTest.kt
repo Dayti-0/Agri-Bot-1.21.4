@@ -277,14 +277,6 @@ class FarmGameTest {
             it.options.sprintToggled.value = true
             it.options.sprintKey.isPressed = true
         }
-        val trace = StringBuilder() // TEMPORAIRE
-        var tick = 0 // TEMPORAIRE
-        net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents.END_CLIENT_TICK.register { client -> // TEMPORAIRE
-            tick++ // TEMPORAIRE
-            val p = client.player // TEMPORAIRE
-            if (p != null && core.bot.isActing) trace.append("TRACE $tick %.2f %.2f %.2f ${client.options.forwardKey.isPressed} ${client.options.sneakKey.isPressed} ${client.options.sprintKey.isPressed} ${p.isSprinting} ${core.bot.task?.key?.removePrefix("agribot.task.")} ${core.bot.task?.args?.joinToString(",")}\n".format(java.util.Locale.ROOT, p.x, p.y, p.z)) // TEMPORAIRE
-        } // TEMPORAIRE
-        try { // TEMPORAIRE
         sessionWith(server, listOf("station1") + horseshoe.names, byHand = {
             playing(server) {
                 findStations(server)
@@ -295,7 +287,6 @@ class FarmGameTest {
             waitTicks(15)
             photograph("bot-a-pied")
         }
-        } finally { println(trace) } // TEMPORAIRE
         waitForDeparture(server)
         server.act {
             checkEquals(listOf("home station1", "home ${Horseshoe.HOME}"), farm.commands.filter { it.startsWith("home") && "graines" !in it && "coffre" !in it }, "homes où le bot est allé")
