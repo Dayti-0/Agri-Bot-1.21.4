@@ -204,6 +204,7 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
         private set
     override var isSneaking = false
         private set
+    override val isFlying: Boolean get() = body.isFlying
     override var isPlayerBusy = false
     val listedPlayers = mutableSetOf<String>()
 
@@ -248,7 +249,7 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
     private fun moveBody() {
         val flat = hypot(look.x, look.z)
         val push = if (walking == null || flat < 1e-6) 0.0 else if (walking == Walk.FORWARD) 1 / flat else -1 / flat
-        body.tick(look.x * push, look.z * push, isJumping)
+        body.tick(look.x * push, look.z * push, isJumping, isSneaking)
     }
 
     /** Le serveur place le joueur, tourné vers un point */
@@ -522,10 +523,6 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
         if (on && !isJumping) jumps++
         isJumping = on
         if (on) keysHeld.add("jump") else keysHeld.remove("jump")
-    }
-
-    override fun land() {
-        body.isFlying = false
     }
 
     override fun lookAt(point: Position) {

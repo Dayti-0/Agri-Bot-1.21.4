@@ -20,7 +20,7 @@ class Walker(private val controls: Controls) {
     suspend fun reach(pot: Spot): Boolean {
         if (game.terrain.potAt(pot) == null) return false
         controls.waitForPlayer()
-        game.land()
+        land()
         // Cases d'où le pot s'est révélé caché, et cases où quelque chose a arrêté le joueur
         val useless = mutableSetOf<Spot>()
         val blocked = mutableSetOf<Spot>()
@@ -35,6 +35,17 @@ class Walker(private val controls: Controls) {
             follow(path)?.let(blocked::add)
         }
         return false
+    }
+
+    /** Redescend en douceur si le joueur vole, accroupi comme il le ferait : lâché d'en haut, il se blesserait */
+    private suspend fun land() {
+        if (!game.isFlying) return
+        try {
+            game.sneak(true)
+            repeat(MAX_LANDING_TICKS) { if (game.isFlying) controls.nextStep() }
+        } finally {
+            game.sneak(false)
+        }
     }
 
     private suspend fun findPath(from: Position, pot: Spot, useless: Set<Spot>, blocked: Set<Spot>): List<Position>? {
@@ -105,6 +116,9 @@ class Walker(private val controls: Controls) {
         /** Quand il faut marcher de toute façon, s'approcher un peu plus */
         const val COMFORTABLE_REACH = 3.5
         const val MAX_WALKS = 6
+
+        /** Un joueur descend de 7 blocs par seconde */
+        const val MAX_LANDING_TICKS = 2 * TICKS_PER_SECOND
 
         const val STUCK_TICKS = TICKS_PER_SECOND
         const val PROGRESS = 0.01

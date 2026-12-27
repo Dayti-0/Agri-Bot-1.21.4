@@ -108,6 +108,12 @@ class FakeBody(private val world: FakeWorld) {
     private var ticksBeforeJump = 0
     var isFlying = false
 
+    private var fall = 0.0
+
+    /** Plus haute chute. Au-delà de trois blocs, le joueur se blesse. */
+    var highestFall = 0.0
+        private set
+
     /** Ticks passés dans un bloc dangereux */
     var burns = 0
         private set
@@ -121,9 +127,9 @@ class FakeBody(private val world: FakeWorld) {
     }
 
     /** Avance d'un tick. ([pushX], [pushZ]) est la direction des touches de marche, de longueur 1 ou nulle. */
-    fun tick(pushX: Double, pushZ: Double, jump: Boolean) {
+    fun tick(pushX: Double, pushZ: Double, jump: Boolean, sneak: Boolean) {
         ticksBeforeJump = if (jump) maxOf(0, ticksBeforeJump - 1) else 0
-        if (jump && isOnGround && ticksBeforeJump == 0) {
+        if (jump && isOnGround && !isFlying && ticksBeforeJump == 0) {
             speedY = 0.42
             ticksBeforeJump = 10
         }
@@ -131,10 +137,16 @@ class FakeBody(private val world: FakeWorld) {
         val friction = if (isOnGround) 0.546 else 0.91
         speedX += pushX * strength
         speedZ += pushZ * strength
+        // En vol, ces touches font monter et descendre
+        if (isFlying) speedY += (if (jump) 0.15 else 0.0) - if (sneak) 0.15 else 0.0
+        val before = position.y
         move()
+        if (isOnGround) isFlying = false
+        fall = if (isOnGround || isFlying) 0.0 else fall + maxOf(0.0, before - position.y)
+        highestFall = maxOf(highestFall, fall)
         speedX *= friction
         speedZ *= friction
-        speedY = if (isFlying) 0.0 else (speedY - 0.08) * 0.98
+        speedY = if (isFlying) speedY * 0.6 else (speedY - 0.08) * 0.98
         if (world.obstacles(box(position)).any { it.kind == Obstacle.Kind.HARMFUL && it.box.overlaps(box(position)) }) burns++
     }
 

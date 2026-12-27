@@ -76,6 +76,9 @@ interface Game {
     val selectedSlot: Int
     val isSneaking: Boolean
 
+    /** Certains serveurs laissent voler leurs joueurs. Se poser au sol arrête le vol. */
+    val isFlying: Boolean
+
     /** Menu ouvert, null s'il n'y en a pas */
     val menu: Menu?
 
@@ -106,9 +109,6 @@ interface Game {
     /** Marche dans une direction, ou s'arrête avec null */
     fun walk(direction: Walk?)
     fun jump(on: Boolean)
-
-    /** Arrête de voler, si le serveur le permet au joueur : en l'air, il glisse trop loin */
-    fun land()
 
     /** Clique sur une case du menu ouvert */
     fun click(slot: Int, click: Click)

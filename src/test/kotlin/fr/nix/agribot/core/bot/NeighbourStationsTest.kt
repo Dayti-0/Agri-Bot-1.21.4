@@ -215,11 +215,24 @@ class NeighbourStationsTest {
     }
 
     @Test
-    fun `un joueur qui vole redescend avant de marcher`() {
+    fun `un joueur qui vole redescend en douceur avant de marcher`() {
         val farm = farm()
         farm.bot.start()
         farm.runUntil("arrivée au home") { farm.server.placeName == "ferme" }
+        farm.server.body.put(Farm.HORSESHOE_HOME.up(5.0))
         farm.server.body.isFlying = true
+        farm.finishTour()
+        farm.checkEverythingDoneOnce()
+        assertEquals(listOf("ferme"), farm.homes(), farm.report())
+        assertTrue(farm.server.body.highestFall < 1) { "chute de ${farm.server.body.highestFall} blocs" }
+    }
+
+    @Test
+    fun `un home en l'air le laisse d'abord tomber`() {
+        val farm = farm()
+        farm.bot.start()
+        farm.runUntil("arrivée au home") { farm.server.placeName == "ferme" }
+        farm.server.body.put(Farm.HORSESHOE_HOME.up(2.0))
         farm.finishTour()
         farm.checkEverythingDoneOnce()
         assertEquals(listOf("ferme"), farm.homes(), farm.report())

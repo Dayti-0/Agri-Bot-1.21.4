@@ -164,11 +164,14 @@ class Controls(
     /** Attend que le joueur s'arrête : il glisse un peu après avoir marché, et peut tomber en arrivant à un home */
     suspend fun waitUntilStill() {
         var last: Position? = null
+        var ticks = 0
         waitUntil(MAX_SLIDE_TICKS) {
             val before = last
             val position = game.position
             last = position
-            before != null && position != null && position.distanceTo(before) < STILL_DISTANCE
+            ticks = if (before != null && position != null && position.distanceTo(before) < STILL_DISTANCE) ticks + 1 else 0
+            // Au premier tick d'une chute, le joueur n'a pas encore bougé
+            ticks == 2
         }
     }
 
@@ -365,7 +368,7 @@ class Controls(
         private const val MOVED_DISTANCE = 8.0
         private const val FAR_DISTANCE = 50.0
 
-        /** Moins que cela en un tick : le joueur est arrêté */
+        /** Moins que cela en un tick : le joueur ne bouge pas */
         private const val STILL_DISTANCE = 0.005
         private const val MAX_SLIDE_TICKS = 3 * TICKS_PER_SECOND
     }
