@@ -474,7 +474,9 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
     private fun goHome(name: String) {
         val place = places[name] ?: return message("Le home $name n'existe pas")
         later(teleportWarmup) {
+            // Un serveur Bukkit ferme le menu du joueur qu'il téléporte, et le lui dit
             closeOnServer()
+            sync()
             if (confirmsTeleports) message("Téléporté au home: $name")
             val delay = remotePlaces[name] ?: return@later arriveAt(name, place)
             later(delay) {
