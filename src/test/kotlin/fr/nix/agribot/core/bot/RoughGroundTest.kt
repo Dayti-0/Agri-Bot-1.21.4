@@ -46,6 +46,8 @@ class RoughGroundTest {
             pots.forEach { covers[it.x to it.z] = FakeBlock.POT }
         }
 
+        val hasLava: Boolean get() = FakeBlock.LAVA in covers.values
+
         private fun top(x: Int, z: Int) = tops[x to z] ?: FLAT
 
         fun build(world: FakeWorld) {
@@ -93,7 +95,8 @@ class RoughGroundTest {
         server.addPlace("ferme", Farm.HORSESHOE_HOME)
         server.give(0, Farm.seeds())
         server.give(1, FakeServer.buckets(16))
-        server.body.speed = listOf(1.0, 1.0, 1.4, 2.0).random(random)
+        // Avec un effet de vitesse, parfois. Le double de la vitesse normale est trop pour marcher au ras de la lave.
+        server.body.speed = (listOf(1.0, 1.0, 1.4) + if (land.hasLava) emptyList() else listOf(2.0)).random(random)
         farm.configure { it.copy(stations = listOf(Station("ferme", pots = land.pots.map { pot -> Pot(pot) }))) }
         farm.bot.start()
         farm.runUntil("fin du tour", maxMinutes = 600) { farm.bot.plan?.reason in setOf(WaitReason.GROWTH, WaitReason.WATER) }

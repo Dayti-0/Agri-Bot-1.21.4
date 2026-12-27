@@ -172,8 +172,9 @@ class FakeBody(private val world: FakeWorld) {
         var end = advanceFlat(vertical)
         fun distance(to: Position) = hypot(to.x - start.x, to.z - start.z)
         if ((isOnGround || isBlockedDown) && distance(end) < hypot(speedX, speedZ) - TINY) {
-            // Une marche : le jeu soulève le joueur, l'avance, puis le repose
-            val stepped = advance(advanceFlat(advance(vertical, 0.0, STEP, 0.0)), 0.0, -STEP, 0.0)
+            // Une marche : le jeu soulève le joueur, l'avance, puis le repose. Un saut n'aide pas à en monter une plus haute.
+            val foot = if (isBlockedDown) vertical else start
+            val stepped = advance(advanceFlat(advance(foot, 0.0, STEP, 0.0)), 0.0, -STEP, 0.0)
             if (distance(stepped) > distance(end) + TINY) end = stepped
         }
         if (abs(end.x - start.x - speedX) > TINY) speedX = 0.0
