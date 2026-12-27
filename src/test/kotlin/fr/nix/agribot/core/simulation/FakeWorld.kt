@@ -108,6 +108,9 @@ class FakeBody(private val world: FakeWorld) {
     private var ticksBeforeJump = 0
     var isFlying = false
 
+    /** 1 en marchant. Un effet de vitesse ou la course l'augmentent. */
+    var speed = 1.0
+
     private var fall = 0.0
 
     /** Plus haute chute. Au-delà de trois blocs, le joueur se blesse. */
@@ -133,7 +136,7 @@ class FakeBody(private val world: FakeWorld) {
             speedY = 0.42
             ticksBeforeJump = 10
         }
-        val strength = 0.98 * if (isFlying) 0.05 else if (isOnGround) 0.1 else 0.02
+        val strength = 0.98 * speed * if (isFlying) 0.05 else if (isOnGround) 0.1 else 0.02
         val friction = if (isOnGround) 0.546 else 0.91
         speedX += pushX * strength
         speedZ += pushZ * strength

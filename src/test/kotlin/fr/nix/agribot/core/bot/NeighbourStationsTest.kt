@@ -227,6 +227,17 @@ class NeighbourStationsTest {
         assertTrue(farm.server.body.highestFall < 1) { "chute de ${farm.server.body.highestFall} blocs" }
     }
 
+    @ParameterizedTest
+    @ValueSource(doubles = [0.5, 1.3, 1.82, 2.5])
+    fun `marche aussi avec un effet de vitesse ou de lenteur`(speed: Double) {
+        val farm = farm()
+        farm.server.body.speed = speed
+        farm.bot.start()
+        farm.finishTour()
+        farm.checkEverythingDoneOnce()
+        assertEquals(listOf("ferme"), farm.homes(), farm.report())
+    }
+
     @Test
     fun `un home en l'air le laisse d'abord tomber`() {
         val farm = farm()

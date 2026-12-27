@@ -28,6 +28,7 @@ import net.minecraft.client.gui.widget.ButtonWidget
 import net.minecraft.client.network.ServerInfo
 import net.minecraft.client.option.KeyBinding
 import net.minecraft.client.option.ServerList
+import net.minecraft.entity.Entity
 import net.minecraft.entity.decoration.ArmorStandEntity
 import net.minecraft.entity.decoration.InteractionEntity
 import net.minecraft.item.ItemStack
@@ -134,10 +135,16 @@ class MinecraftGame(private val client: MinecraftClient, private val isPanel: (S
     override val aimedBlock: Spot?
         get() = when (val target = client.crosshairTarget) {
             is BlockHitResult -> if (target.type == HitResult.Type.BLOCK) target.blockPos.toSpot() else null
-            // Des plugins posent une entité invisible sur un bloc pour y recevoir les clics
-            is EntityHitResult -> target.entity.takeIf { it is InteractionEntity || it is ArmorStandEntity }?.blockPos?.toSpot()
+            is EntityHitResult -> potUnder(target.entity)
             else -> null
         }
+
+    /** Des plugins posent une entité invisible sur un pot, un peu plus haut ou plus bas, pour y recevoir les clics */
+    private fun potUnder(entity: Entity): Spot? {
+        if (entity !is InteractionEntity && entity !is ArmorStandEntity) return null
+        val pos = entity.blockPos
+        return listOf(pos, pos.up(), pos.down()).map { it.toSpot() }.find { terrain.potAt(it) != null }
+    }
 
     override fun lookAt(point: Position) {
         val player = player ?: return
