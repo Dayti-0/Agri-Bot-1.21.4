@@ -50,7 +50,7 @@ Une station est un pot de fleurs, un bloc de six pixels de côté. Un `Station` 
 
 - [`Survey`](../src/main/kotlin/fr/nix/agribot/core/bot/Survey.kt) trouve les pots autour d'un home et ouvre chacun d'eux : seule une station a un menu. `AgriCore` les range ensuite dans la liste, et la mémoire de chaque station la suit grâce aux coordonnées de son pot, même si son nom change.
 - [`Route`](../src/main/kotlin/fr/nix/agribot/core/walk/Route.kt) choisit l'ordre de visite le plus court. [`PathFinder`](../src/main/kotlin/fr/nix/agribot/core/walk/PathFinder.kt) cherche un chemin de case en case (A*), puis coupe au plus droit. Il ne voit du monde que des boîtes, données par `Game.terrain`.
-- [`Walker`](../src/main/kotlin/fr/nix/agribot/core/bot/Walker.kt) suit ce chemin avec les touches du joueur, et s'arrête dès que le pot est assez près et visible, debout comme accroupi. Si quelque chose l'arrête en route, il évite cette case et cherche un autre chemin.
+- [`Walker`](../src/main/kotlin/fr/nix/agribot/core/bot/Walker.kt) suit ce chemin avec les touches du joueur, et s'arrête dès que le pot est assez près et visible, debout comme accroupi. Au ras de la lave ou d'un feu, il s'accroupit et repart de l'arrêt à chaque case : debout, il glisserait dedans au premier virage. Si quelque chose l'arrête en route, il évite cette case et cherche un autre chemin.
 - `Controls.useItem()` vise le pot avant chaque clic, et refuse de cliquer à côté.
 
 `Controls.home` retient le home où se trouve le bot. Dès qu'il n'en est plus sûr, après une coupure, un event ou un échec, il repasse par `/home`.
@@ -74,7 +74,8 @@ Une coupure peut cacher le résultat d'un clic. Le semis est donc noté avant le
 | `AgriBotClient` | Point d'entrée : relie le cœur aux événements du jeu |
 | `game/MinecraftGame` | Le jeu vu et commandé par le bot |
 | `game/MinecraftTerrain` | Les blocs autour du joueur : ce qui l'arrête, ce qui le blesse, les pots de fleurs |
-| `mixin/MinecraftClientAccessor` | Le seul mixin : accès au clic droit du jeu |
+| `mixin/MinecraftClientAccessor` | Accès au clic droit du jeu |
+| `mixin/ClientPlayerEntityMixin` | Empêche le joueur de courir pendant que le bot marche |
 | `ui/kit` | Éléments d'interface : blocs, boutons, champs, zone qui défile |
 | `ui/panel` | Le panneau et ses pages |
 | `ui/Hud`, `ui/Notices`, `ui/ScreenButtons`, `ui/Keys` | Bandeau, alertes, boutons des écrans du jeu, touches |
@@ -94,11 +95,13 @@ Le cœur ne produit que des `Msg` : une clé et des valeurs. L'interface les tra
 | Commande | Ce qui est vérifié |
 | --- | --- |
 | `./gradlew test` | Le cœur, sur un serveur simulé et avec une horloge qui avance à la demande |
-| `./gradlew test -Pendurance=200` | Pareil, avec 200 tirages du test d'endurance au lieu de 10 |
+| `./gradlew test -Pendurance=200` | Pareil, avec vingt fois plus de tirages au hasard |
 | `./gradlew runClientGameTest` | Le vrai client : interface à la souris et au clavier, bot sur un serveur Minecraft local |
 | `./gradlew runProductionGameTest` | Les mêmes tests avec le jar livré, dans un client installé comme celui d'un joueur |
 
 Le test d'endurance (`EnduranceTest`) fait vivre une ferme pendant six jours et déclenche des incidents au hasard : coupures, redémarrages, renvois au hub, events, captchas, menus qui ne s'ouvrent pas. À la fin, chaque récolte et chaque semis doit être compté exactement une fois.
+
+Le test des terrains (`RoughGroundTest`) construit au hasard des fermes en U pleines de trous, de marches, de murs, de barrières et de lave. Le bot doit atteindre chaque station où un joueur prudent irait, sans tomber ni se brûler.
 
 Le joueur simulé marche, glisse, saute et tombe comme dans le jeu (`FakeBody`), au milieu des blocs que chaque test pose (`FakeWorld`).
 

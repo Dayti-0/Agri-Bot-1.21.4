@@ -58,10 +58,11 @@ Pour des stations voisines, disposées en U par exemple, un seul home suffit : l
 1. En jeu, créez un home près des stations, là où l'on peut marcher.
 2. Bot arrêté et joueur sur le serveur, ouvrez la page **Stations**, écrivez le nom de ce home et cliquez sur « Repérer les stations ».
 
-Le bot s'y téléporte et cherche les pots de fleurs jusqu'à 24 blocs autour de lui. Il ouvre chacun d'eux pour savoir si c'est une station, puis passe voir où mènent les autres homes de la liste : ceux qui menaient aux mêmes stations sont retirés. Ce que le mod savait de chaque station est gardé.
+Le bot s'y téléporte et cherche les pots de fleurs jusqu'à 24 blocs autour de lui. Il ouvre chacun d'eux pour savoir si c'est une station, puis passe voir où mènent les autres homes de la liste. Ceux qui menaient aux mêmes stations quittent la liste : vous pouvez les supprimer sur le serveur pour libérer de la place. Ce que le mod savait de chaque station est gardé.
 
 - Le plan de la page Stations les montre vues du dessus, dans l'ordre de visite. Cliquez sur l'une d'elles pour que le bot la saute.
-- Le bot contourne les murs, les clôtures, l'eau et ce qui blesse. Il monte et descend une marche d'un bloc.
+- Le bot contourne les murs, les clôtures, les trous, l'eau et ce qui blesse. Il monte et descend une marche d'un bloc.
+- Il ne court jamais, et s'il doit passer au ras de la lave ou d'un feu, il s'accroupit.
 - Après avoir ajouté ou déplacé une station, cliquez sur « Repérer à nouveau ».
 - Une station isolée garde son propre home.
 
