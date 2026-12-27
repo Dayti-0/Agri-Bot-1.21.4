@@ -108,12 +108,10 @@ class Walker(private val controls: Controls) {
         var patience = STUCK_TICKS
         while (true) {
             val here = game.position ?: return false
-            val last = before ?: here
             val distance = here.flatDistanceTo(point)
             // Il glisse encore un peu après avoir lâché la touche : la lâcher un peu avant
-            val isClose = distance <= if (mustStop) maxOf(PRECISION, here.flatDistanceTo(last) * GLIDE) else CORNER
-            val isFallingOnIt = here.y < last.y && here.y > point.y
-            if (isClose && (isFallingOnIt || abs(here.y - point.y) < Body.STEP)) return true
+            val isClose = distance <= if (mustStop) maxOf(PRECISION, here.flatDistanceTo(before ?: here) * GLIDE) else CORNER
+            if (isClose && abs(here.y - point.y) < Body.STEP) return true
             if (distance < closest - PROGRESS) {
                 closest = distance
                 patience = STUCK_TICKS
@@ -122,7 +120,7 @@ class Walker(private val controls: Controls) {
             if (distance > PRECISION) game.lookAt(Position(point.x, game.eyes?.y ?: here.y, point.z))
             game.sneak(carefully)
             val isReady = game.isSneaking || !carefully
-            game.walk(if (isReady && !(isClose && mustStop)) Walk.FORWARD else null)
+            game.walk(if (isReady && !isClose) Walk.FORWARD else null)
             // En l'air, il continuerait à glisser de côté : après un virage, attendre un peu avant de sauter
             game.jump(isReady && point.y > here.y + Body.STEP && drift(here, point) < MAX_DRIFT)
             before = here

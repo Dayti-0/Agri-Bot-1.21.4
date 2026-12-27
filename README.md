@@ -60,6 +60,8 @@ Pour des stations voisines, disposées en U par exemple, un seul home suffit : l
 
 Le bot s'y téléporte et cherche les pots de fleurs jusqu'à 24 blocs autour de lui. Il ouvre chacun d'eux pour savoir si c'est une station, puis passe voir où mènent les autres homes de la liste. Ceux qui menaient aux mêmes stations quittent la liste : vous pouvez les supprimer sur le serveur pour libérer de la place. Ce que le mod savait de chaque station est gardé.
 
+![Le plan d'une ferme en U, dans la page Stations](docs/images/stations.jpg)
+
 - Le plan de la page Stations les montre vues du dessus, dans l'ordre de visite. Cliquez sur l'une d'elles pour que le bot la saute.
 - Le bot contourne les murs, les clôtures, les trous, l'eau et ce qui blesse. Il monte et descend une marche d'un bloc.
 - Il ne court jamais, et s'il doit passer au ras de la lave ou d'un feu, il s'accroupit.
