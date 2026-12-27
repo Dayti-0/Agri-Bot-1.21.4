@@ -25,6 +25,7 @@ import net.minecraft.server.MinecraftServer
 import net.minecraft.server.command.CommandManager
 import net.minecraft.server.network.ServerConfigurationNetworkHandler
 import net.minecraft.server.network.ServerPlayerEntity
+import net.minecraft.stat.Stats
 import net.minecraft.text.Text
 import net.minecraft.util.ActionResult
 import net.minecraft.util.Hand
@@ -82,6 +83,10 @@ class FarmServer(private val texts: ServerTexts = ServerTexts()) {
 
     /** Affaires du joueur sur le serveur de jeu, gardées quand il part */
     var farmInventory: List<ItemStack> = emptyList()
+        private set
+
+    /** Blessures reçues par le joueur, comptées quand il s'en va */
+    var damageTaken = 0
         private set
 
     val player: ServerPlayerEntity? get() = server.playerManager.playerList.firstOrNull()
@@ -200,6 +205,7 @@ class FarmServer(private val texts: ServerTexts = ServerTexts()) {
     }
 
     private fun leave(player: ServerPlayerEntity) {
+        damageTaken = player.statHandler.getStat(Stats.CUSTOM, Stats.DAMAGE_TAKEN)
         if (isChangingServer) return
         if (isAtFarm) keepInventory(player)
         isAtFarm = false

@@ -281,8 +281,10 @@ class FarmGameTest {
             waitTicks(15)
             photograph("bot-a-pied")
         }
+        waitForDeparture(server)
         server.act {
             checkEquals(listOf("home station1", "home ${Horseshoe.HOME}"), farm.commands.filter { it.startsWith("home") && "graines" !in it && "coffre" !in it }, "homes où le bot est allé")
+            checkEquals(0, farm.damageTaken, "blessures")
         }
     }
 

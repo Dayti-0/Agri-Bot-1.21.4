@@ -5,7 +5,8 @@ import net.minecraft.util.math.BlockPos
 
 /**
  * Sept stations en U autour d'un seul home, avec de quoi gêner un marcheur : une clôture au milieu, un canal,
- * et une terrasse plus haute d'un bloc. Deux autres pots de fleurs ne sont pas des stations.
+ * une terrasse plus haute d'un bloc, et sur le chemin le plus court, de la lave et un feu de camp.
+ * Deux autres pots de fleurs ne sont pas des stations.
  */
 class Horseshoe(private val farm: FarmServer) {
     /** Dans l'ordre du U, en partant du home */
@@ -21,9 +22,12 @@ class Horseshoe(private val farm: FarmServer) {
     private val caged = at(4, -6)
 
     fun build() {
-        for (z in -1..6) farm.put(Blocks.OAK_FENCE, at(4, z))
+        // Rien qui brûle : la lave y mettrait le feu
+        for (z in -1..6) farm.put(Blocks.NETHER_BRICK_FENCE, at(4, z))
         for (x in 1..3) farm.put(Blocks.WATER, at(x, 6, up = -1))
-        for (x in 5..10) for (z in -1..9) farm.put(Blocks.OAK_PLANKS, at(x, z))
+        for (x in 5..10) for (z in -1..9) farm.put(Blocks.STONE_BRICKS, at(x, z))
+        farm.put(Blocks.LAVA, at(2, 8, up = -1))
+        farm.put(Blocks.CAMPFIRE, at(7, 2, up = 1))
         farm.put(Blocks.POTTED_POPPY, poppy)
         farm.put(Blocks.FLOWER_POT, caged)
         farm.put(Blocks.GLASS, caged.north(), caged.south(), caged.east(), caged.west(), caged.up())
