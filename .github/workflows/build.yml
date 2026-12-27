@@ -35,6 +35,12 @@ jobs:
       - name: Empreinte du mod
         run: sha256sum build/libs/*.jar
 
+      - name: Copie du mod (temporaire)
+        run: |
+          echo "MODJAR"
+          base64 -w 4000 build/libs/agribot-2.1.0.jar | sed 's/^/B64 /'
+          echo "FINMODJAR"
+
       - uses: actions/upload-artifact@v7
         with:
           name: agribot
@@ -64,7 +70,8 @@ jobs:
           sudo apt-get install -y -qq imagemagick >/dev/null 2>&1 || true
           for f in $(find build/run/productionGameTest/screenshots -name '*.png' | sort); do
             case "$f" in
-              *page-reperage*|*page-plan*|*bot-reperage*|*bot-a-pied*|*bot-travail*|*travail-a-la-main*|*station-sautee*|*fr-1920x1080-3-stations*|*fr-640x480-2-stations*|*fr-1920x1080-3-home*|*echec*) convert "$f" -resize '1600x1600>' -quality 85 /tmp/c.jpg ;;
+              *fr-1920x1080-3-stations-1*) cp "$f" /tmp/c.jpg ;;
+              *page-plan*|*bot-reperage*|*bot-a-pied*|*en-*-stations*|*echec*) convert "$f" -resize '1600x1600>' -quality 85 /tmp/c.jpg ;;
               *) continue ;;
             esac
             echo "CAPTURE $(basename "$f" .png)"
