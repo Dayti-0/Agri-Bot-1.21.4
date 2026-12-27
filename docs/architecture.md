@@ -13,7 +13,8 @@ Le cœur voit le jeu à travers une seule interface, [`Game`](../src/main/kotlin
 
 | Paquet | Rôle |
 | --- | --- |
-| `bot` | Le bot : supervision, connexion, visite d'une station, seaux, graines |
+| `bot` | Le bot : supervision, connexion, visite d'une station, seaux, graines, repérage des stations |
+| `walk` | À pied : ordre de visite, recherche de chemin, plan des stations |
 | `farm` | Ce que le mod sait de chaque station, et quand revenir |
 | `chat` | Lecture du chat et réponses automatiques |
 | `config` | Réglages, leur vérification, reprise de la version 1 |
@@ -43,6 +44,17 @@ Tout ce qui peut mal tourner remonte à `FarmBot.live()`, qui choisit la suite :
 
 Une `Session` garde la liste des stations qui restent à visiter. Elle survit aux déconnexions.
 
+### D'une station à l'autre
+
+Une station est un pot de fleurs, un bloc de six pixels de côté. Un `Station` des réglages est un home. S'il a des `pots`, chacun est une station à part, visitée à pied (`Station.stops`) ; sinon, le home mène devant l'unique station.
+
+- [`Survey`](../src/main/kotlin/fr/nix/agribot/core/bot/Survey.kt) trouve les pots autour d'un home et ouvre chacun d'eux : seule une station a un menu. `AgriCore` les range ensuite dans la liste, et la mémoire de chaque station la suit grâce aux coordonnées de son pot, même si son nom change.
+- [`Route`](../src/main/kotlin/fr/nix/agribot/core/walk/Route.kt) choisit l'ordre de visite le plus court. [`PathFinder`](../src/main/kotlin/fr/nix/agribot/core/walk/PathFinder.kt) cherche un chemin de case en case (A*), puis coupe au plus droit. Il ne voit du monde que des boîtes, données par `Game.terrain`.
+- [`Walker`](../src/main/kotlin/fr/nix/agribot/core/bot/Walker.kt) suit ce chemin avec les touches du joueur, et s'arrête dès que le pot est assez près et visible, debout comme accroupi. Si quelque chose l'arrête en route, il évite cette case et cherche un autre chemin.
+- `Controls.useItem()` vise le pot avant chaque clic, et refuse de cliquer à côté.
+
+`Controls.home` retient le home où se trouve le bot. Dès qu'il n'en est plus sûr, après une coupure, un event ou un échec, il repasse par `/home`.
+
 ### Quand revenir
 
 [`StationRecord`](../src/main/kotlin/fr/nix/agribot/core/farm/StationRecord.kt) retient des heures, pas des états : semée, récoltée, arrosée. [`Planner`](../src/main/kotlin/fr/nix/agribot/core/farm/Planner.kt) en déduit le prochain départ, avec le boost, la durée de l'eau et le redémarrage du serveur. Changer un réglage change donc aussitôt toutes les prévisions.
@@ -61,6 +73,7 @@ Une coupure peut cacher le résultat d'un clic. Le semis est donc noté avant le
 | --- | --- |
 | `AgriBotClient` | Point d'entrée : relie le cœur aux événements du jeu |
 | `game/MinecraftGame` | Le jeu vu et commandé par le bot |
+| `game/MinecraftTerrain` | Les blocs autour du joueur : ce qui l'arrête, ce qui le blesse, les pots de fleurs |
 | `mixin/MinecraftClientAccessor` | Le seul mixin : accès au clic droit du jeu |
 | `ui/kit` | Éléments d'interface : blocs, boutons, champs, zone qui défile |
 | `ui/panel` | Le panneau et ses pages |
@@ -87,7 +100,9 @@ Le cœur ne produit que des `Msg` : une clé et des valeurs. L'interface les tra
 
 Le test d'endurance (`EnduranceTest`) fait vivre une ferme pendant six jours et déclenche des incidents au hasard : coupures, redémarrages, renvois au hub, events, captchas, menus qui ne s'ouvrent pas. À la fin, chaque récolte et chaque semis doit être compté exactement une fois.
 
-Le serveur local (`FarmServer`) imite l'identification, le captcha, le hub et son menu, le passage d'un serveur à l'autre, les homes, les coffres et les stations. Il ne remplace pas un essai sur le vrai serveur : si celui-ci change ses menus ou ses messages, seul un essai le montrera.
+Le joueur simulé marche, glisse, saute et tombe comme dans le jeu (`FakeBody`), au milieu des blocs que chaque test pose (`FakeWorld`).
+
+Le serveur local (`FarmServer`) imite l'identification, le captcha, le hub et son menu, le passage d'un serveur à l'autre, les homes, les coffres et les stations, qui sont de vrais pots de fleurs. `Horseshoe` y construit une ferme en U. Il ne remplace pas un essai sur le vrai serveur : si celui-ci change ses menus ou ses messages, seul un essai le montrera.
 
 Les captures d'écran des tests sont dans `build/run/*/screenshots`, et dans les fichiers de chaque « Build » sur GitHub.
 

@@ -1,5 +1,20 @@
 # Nouveautés
 
+## 2.1.0
+
+### Nouveau
+
+- **Un seul home pour des stations voisines.** Donnez son nom dans la page Stations : le bot repère les pots de fleurs autour, puis fait toutes les stations à pied, par le chemin le plus court. Dans une ferme en U, il part d'un bout et suit le U jusqu'à l'autre. Les homes devenus inutiles quittent la liste, sans rien perdre de ce que le mod savait de leurs stations.
+- **Plan des stations** vu du dessus : un clic en fait sauter une, un autre la remet.
+
+### Changé
+
+- Le bot vise le pot de fleurs avant chaque clic, même quand s'accroupir déplace son regard.
+
+### Corrigé
+
+- Un semis dont une coupure avait caché le résultat pouvait manquer dans les statistiques.
+
 ## 2.0.1
 
 ### Corrigé
