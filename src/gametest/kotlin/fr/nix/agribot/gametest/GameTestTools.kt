@@ -160,9 +160,9 @@ fun ClientGameTestContext.clickInPlace(what: String, find: (Screen) -> Clickable
     waitTicks(2)
 }
 
-/** Remplace le contenu d'un champ, au clavier */
-fun ClientGameTestContext.type(key: String, text: String) {
-    clickOn(key) { it.field(tr(key)) }
+/** Remplace le contenu d'un champ, au clavier. @param args Valeurs du texte qui nomme le champ */
+fun ClientGameTestContext.type(key: String, text: String, vararg args: Any) {
+    clickOn(key) { it.field(tr(key, *args)) }
     input.holdControl()
     input.pressKey(GLFW.GLFW_KEY_A)
     input.releaseControl()

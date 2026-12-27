@@ -189,7 +189,7 @@ class HomePage(panel: AgriScreen) : Page(panel) {
     private fun manualButton(action: ManualAction, icon: Icon) = Button({ action.title.tr() }, icon, enabled = { panel.canPerform }) { panel.perform(action) }
 
     private fun BlockList.manualActions() = card(tr("agribot.home.actions"), Icon.MOVE) {
-        paragraph { tr(if (panel.canPerform) "agribot.home.actions.hint" else "agribot.home.actions.unavailable") }
+        paragraph { tr(if (panel.canPerform) "agribot.home.actions.hint" else "agribot.action.unavailable") }
         buttons(adjustBuckets, fillBuckets, fetchSeeds)
     }
 

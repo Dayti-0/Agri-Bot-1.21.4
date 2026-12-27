@@ -39,11 +39,13 @@ abstract class Page(protected val panel: AgriScreen) {
     /** Nom de home : un seul mot, ou rien pour désactiver la fonction */
     protected fun homeField(key: String, value: (Settings) -> String, change: Settings.(String) -> Settings) =
         Field(tr(key), { value(settings) }, 32, tr("agribot.field.none")) { text ->
-            val name = text.trim().removePrefix("/home ").trim()
-            val isValid = name.none { it.isWhitespace() }
-            if (isValid) edit { it.change(name) }
-            isValid
+            val name = homeName(text)
+            if (name != null) edit { it.change(name) }
+            name != null
         }
+
+    /** Nom de home tapé par le joueur, avec ou sans la commande. @return null s'il y a plusieurs mots */
+    protected fun homeName(text: String): String? = text.trim().removePrefix("/home ").trim().takeIf { name -> name.none { it.isWhitespace() } }
 
     protected fun numberField(key: String, range: IntRange, value: (Settings) -> Int, change: Settings.(Int) -> Settings) =
         Field(tr(key), { value(settings).toString() }, 6) { text ->

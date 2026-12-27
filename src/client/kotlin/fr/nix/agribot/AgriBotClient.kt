@@ -7,6 +7,7 @@ import fr.nix.agribot.core.journal.JournalFile
 import fr.nix.agribot.core.journal.Level
 import fr.nix.agribot.game.BackgroundWriter
 import fr.nix.agribot.game.MinecraftGame
+import fr.nix.agribot.game.toSpot
 import fr.nix.agribot.ui.Hud
 import fr.nix.agribot.ui.Keys
 import fr.nix.agribot.ui.Notices
@@ -22,9 +23,11 @@ import net.fabricmc.fabric.api.client.message.v1.ClientSendMessageEvents
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents
 import net.fabricmc.fabric.api.client.rendering.v1.HudLayerRegistrationCallback
 import net.fabricmc.fabric.api.client.rendering.v1.IdentifiedLayer
+import net.fabricmc.fabric.api.event.player.UseBlockCallback
 import net.fabricmc.loader.api.FabricLoader
 import net.minecraft.client.MinecraftClient
 import net.minecraft.client.gui.screen.Screen
+import net.minecraft.util.ActionResult
 import net.minecraft.util.Identifier
 import org.slf4j.LoggerFactory
 import java.time.Clock
@@ -64,6 +67,11 @@ object AgriBotClient : ClientModInitializer {
         ClientReceiveMessageEvents.CHAT.register { message, _, sender, _, _ -> core.onMessage(message.string, fromPlayer = sender != null) }
         ClientReceiveMessageEvents.GAME.register { message, overlay -> if (!overlay) core.onMessage(message.string, fromPlayer = false) }
         ClientSendMessageEvents.COMMAND.register { core.onCommand(it) }
+        UseBlockCallback.EVENT.register { _, world, _, hit ->
+            // En solo, le serveur du jeu passe aussi par ici
+            if (world.isClient) core.onUse(hit.blockPos.toSpot())
+            ActionResult.PASS
+        }
 
         ClientLifecycleEvents.CLIENT_STARTED.register { writeJournal(journal, writer) }
         ClientLifecycleEvents.CLIENT_STOPPING.register { writer.finish() }

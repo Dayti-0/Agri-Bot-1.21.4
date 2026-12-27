@@ -1,7 +1,9 @@
 package fr.nix.agribot.gametest
 
+import fr.nix.agribot.core.config.Pot
 import fr.nix.agribot.core.config.Settings
 import fr.nix.agribot.core.config.Station
+import fr.nix.agribot.core.game.Spot
 import fr.nix.agribot.ui.kit.tr
 import fr.nix.agribot.ui.panel.AgriScreen
 import fr.nix.agribot.ui.panel.Tab
@@ -23,6 +25,7 @@ class PanelGameTest {
         context.scenario("saisie") { context.typedTextIsSaved() }
         context.scenario("clavier") { context.keyboardIsEnough() }
         context.scenario("stations") { context.stationsAreEdited() }
+        context.scenario("plan-des-stations") { context.neighboursAreOnAMap() }
         context.scenario("defilement") { context.pageStaysInPlace() }
         context.scenario("statistiques") { context.resetNeedsConfirmation() }
         context.scenario("journal") { context.reportIsCopied() }
@@ -149,6 +152,29 @@ class PanelGameTest {
         clickOn("descendre la première") { it.button(tr("agribot.stations.down")) }
         clickOn("supprimer la première") { it.button(tr("agribot.stations.remove")) }
         checkEquals(listOf("serre", "station2", "station3"), names(), "stations après déplacement et suppression")
+    }
+
+    /** Un clic sur le plan saute une station, un autre la remet. Le groupe garde ses pots quand la liste change. */
+    private fun ClientGameTestContext.neighboursAreOnAMap() {
+        val pots = listOf(Spot(0, 64, 0), Spot(0, 64, 2), Spot(2, 64, 4), Spot(4, 64, 2), Spot(4, 64, 0)).map { Pot(it) }
+        onClient { resetMod { it.copy(stations = listOf(Station("serre"), Station("ferme", pots = pots))) } }
+        fun stops() = onClient { settings().activeStations }
+        fun clickThird() = clickOn("troisième station du plan") { it.button(tr("agribot.stations.enabled", "ferme 3")) }
+
+        openPanel(Tab.STATIONS)
+        onClient { check(!it.currentScreen!!.button(tr("agribot.stations.find"))!!.active) { "le bot ne peut rien repérer hors du serveur" } }
+        clickThird()
+        checkEquals(listOf("serre", "ferme 1", "ferme 2", "ferme 4", "ferme 5"), stops(), "stations après un clic sur le plan")
+        takeScreenshot("station-sautee")
+        clickThird()
+        checkEquals(listOf("serre") + (1..5).map { "ferme $it" }, stops(), "stations après un autre clic")
+
+        type("agribot.stations.name", "verger", 2)
+        input.pressKey(GLFW.GLFW_KEY_ENTER)
+        waitTicks(2)
+        onClient { check(it.currentScreen!!.button(tr("agribot.stations.enabled", "verger 5")) != null) { "le plan doit suivre le nouveau nom" } }
+        clickOn("descendre la première") { it.button(tr("agribot.stations.down")) }
+        checkEquals(listOf(Station("verger", pots = pots), Station("serre")), onClient { settings().stations }, "stations renommées et déplacées")
     }
 
     /** Un clic ne déplace pas la page sous la souris, même s'il la refait ou tombe sur un élément à moitié caché */
