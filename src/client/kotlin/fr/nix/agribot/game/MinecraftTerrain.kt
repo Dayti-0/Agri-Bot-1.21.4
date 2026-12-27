@@ -30,28 +30,26 @@ class MinecraftTerrain(private val client: MinecraftClient) : Terrain {
         for (pos in blocks(zone.copy(minY = zone.minY - 1))) {
             val state = world.getBlockState(pos)
             if (state.isAir) continue
-            val harm = harmfulHeight(world, state, pos)
-            if (harm > 0) obstacles.add(Obstacle(Box(pos.x.toDouble(), pos.y.toDouble(), pos.z.toDouble(), pos.x + 1.0, pos.y + harm, pos.z + 1.0), Obstacle.Kind.HARMFUL))
+            fun add(kind: Obstacle.Kind, minX: Double, minY: Double, minZ: Double, maxX: Double, maxY: Double, maxZ: Double) {
+                obstacles.add(Obstacle(Box(pos.x + minX, pos.y + minY, pos.z + minZ, pos.x + maxX, pos.y + maxY, pos.z + maxZ), kind))
+            }
+            // Un dixième de plus : marcher sur du magma brûle aussi
+            if (isHarmful(state)) add(Obstacle.Kind.HARMFUL, 0.0, 0.0, 0.0, 1.0, 1.1, 1.0)
+            val fluid = state.fluidState
+            if (fluid.isIn(FluidTags.WATER)) {
+                val depth = fluid.getHeight(world, pos) - WADING_DEPTH
+                if (depth > 0) add(Obstacle.Kind.WATER, 0.0, 0.0, 0.0, 1.0, depth, 1.0)
+            }
             val shape = state.getCollisionShape(world, pos)
             if (shape.isEmpty) continue
             val kind = if (state.block is FlowerPotBlock) Obstacle.Kind.POT else Obstacle.Kind.SOLID
-            for (box in shape.boundingBoxes) {
-                obstacles.add(Obstacle(Box(pos.x + box.minX, pos.y + box.minY, pos.z + box.minZ, pos.x + box.maxX, pos.y + box.maxY, pos.z + box.maxZ), kind))
-            }
+            for (box in shape.boundingBoxes) add(kind, box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ)
         }
         return obstacles
     }
 
-    /** Hauteur à ne pas traverser dans ce bloc, 0 s'il n'y a rien à craindre */
-    private fun harmfulHeight(world: ClientWorld, state: BlockState, pos: BlockPos): Double {
-        // Un dixième de plus : marcher sur du magma brûle aussi
-        if (state.block in HARMFUL || state.block is AbstractFireBlock || state.block is CampfireBlock) return 1.1
-        val fluid = state.fluidState
-        if (fluid.isEmpty) return 0.0
-        if (fluid.isIn(FluidTags.LAVA)) return 1.0
-        // Un joueur traverse une flaque, mais flotte dans plus d'eau
-        return maxOf(0.0, fluid.getHeight(world, pos) - WADING_DEPTH)
-    }
+    private fun isHarmful(state: BlockState): Boolean =
+        state.block in HARMFUL || state.block is AbstractFireBlock || state.block is CampfireBlock || state.fluidState.isIn(FluidTags.LAVA)
 
     private fun blocks(zone: Box) = BlockPos.iterate(
         MathHelper.floor(zone.minX), MathHelper.floor(zone.minY), MathHelper.floor(zone.minZ),
@@ -81,6 +79,7 @@ class MinecraftTerrain(private val client: MinecraftClient) : Terrain {
     }
 
     private companion object {
+        /** Un joueur traverse une flaque, mais flotte dans plus d'eau */
         const val WADING_DEPTH = 0.5
 
         /** Ils blessent, ralentissent ou emmènent ailleurs */

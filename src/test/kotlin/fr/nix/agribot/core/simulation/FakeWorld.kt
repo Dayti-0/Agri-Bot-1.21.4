@@ -31,11 +31,17 @@ enum class FakeBlock(val kind: Obstacle.Kind, val width: Double, val height: Dou
 class FakeWorld : Terrain {
     private val blocks = HashMap<Spot, FakeBlock>()
     private val plants = HashMap<Spot, String>()
+    private val holes = HashSet<Spot>()
 
     fun put(block: FakeBlock, vararg spots: Spot) = spots.forEach { blocks[it] = block }
 
     fun put(block: FakeBlock, x: IntRange, y: IntRange, z: IntRange) {
         for (a in x) for (b in y) for (c in z) put(block, Spot(a, b, c))
+    }
+
+    /** Creuse le sol */
+    fun dig(x: IntRange, y: IntRange, z: IntRange) {
+        for (a in x) for (b in y) for (c in z) holes.add(Spot(a, b, c))
     }
 
     /** Met une plante en pot, ou l'en retire avec null */
@@ -53,7 +59,7 @@ class FakeWorld : Terrain {
         // Un bloc plus bas : une barrière dépasse de son emplacement
         for (y in cells(zone.minY - 1, zone.maxY)) for (x in cells(zone.minX, zone.maxX)) for (z in cells(zone.minZ, zone.maxZ)) {
             val spot = Spot(x, y, z)
-            if (y < GROUND) add(Obstacle(FakeBlock.STONE.box(spot), Obstacle.Kind.SOLID))
+            if (y < GROUND && spot !in holes) add(Obstacle(FakeBlock.STONE.box(spot), Obstacle.Kind.SOLID))
             blocks[spot]?.let { add(Obstacle(it.box(spot, it.reach), it.kind)) }
         }
     }
@@ -62,11 +68,17 @@ class FakeWorld : Terrain {
 
     override fun firstBlock(from: Position, to: Position): Spot? {
         val hits = blocks.mapNotNull { (spot, block) -> entry(block.box(spot), from, to)?.let { it to spot } }.toMutableList()
-        if (to.y < GROUND) {
-            val part = (from.y - GROUND) / (from.y - to.y)
-            hits.add(part to Position(from.x + (to.x - from.x) * part, GROUND - 1.0, from.z + (to.z - from.z) * part).spot)
-        }
+        ground(from, to)?.let(hits::add)
         return hits.minByOrNull { it.first }?.second
+    }
+
+    /** Premier bloc du sol touché, avec la part du trajet déjà faite. Un regard peut plonger dans un trou. */
+    private fun ground(from: Position, to: Position): Pair<Double, Spot>? {
+        if (to.y >= GROUND) return null
+        val steps = (from.distanceTo(to) * 50).toInt()
+        return (0..steps).asSequence().map { it.toDouble() / steps }.map { part ->
+            part to Spot(floor(from.x + (to.x - from.x) * part).toInt(), floor(from.y + (to.y - from.y) * part).toInt(), floor(from.z + (to.z - from.z) * part).toInt())
+        }.firstOrNull { (_, spot) -> spot.y < GROUND && spot !in holes }
     }
 
     /** Part du trajet avant d'entrer dans la boîte, null s'il ne la touche pas */

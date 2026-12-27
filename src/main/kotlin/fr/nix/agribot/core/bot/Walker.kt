@@ -24,15 +24,17 @@ class Walker(private val controls: Controls) {
         // Cases d'où le pot s'est révélé caché, et cases où quelque chose a arrêté le joueur
         val useless = mutableSetOf<Spot>()
         val blocked = mutableSetOf<Spot>()
+        var goal: Spot? = null
         repeat(MAX_WALKS) {
             controls.waitUntilStill()
             val here = game.position ?: return false
-            if (isInReach(here, pot, REACH)) {
-                if (controls.aimAt(pot)) return true
-                useless.add(here.spot)
-            }
+            val isInReach = isInReach(here, pot, REACH)
+            if (isInReach && controls.aimAt(pot)) return true
+            // Le pot semblait visible du milieu de la case, mais pas de l'endroit exact où le joueur s'est arrêté
+            if (isInReach || here.spot == goal) useless.add(here.spot)
             val path = findPath(here, pot, useless, blocked) ?: return false
             follow(path)?.let(blocked::add)
+            goal = path.last().spot
         }
         return false
     }
@@ -77,14 +79,14 @@ class Walker(private val controls: Controls) {
 
     /** @return false si le joueur n'avance plus */
     private suspend fun walkTo(point: Position, isLast: Boolean): Boolean {
-        var before = game.position ?: return false
+        var before: Position? = null
         var closest = Double.MAX_VALUE
         var patience = STUCK_TICKS
         while (true) {
             val here = game.position ?: return false
             val distance = here.flatDistanceTo(point)
             // Il glisse encore un peu après avoir lâché la touche : la lâcher un peu avant
-            val isClose = distance <= if (isLast) maxOf(PRECISION, here.flatDistanceTo(before) * GLIDE) else CORNER
+            val isClose = distance <= if (isLast) maxOf(PRECISION, here.flatDistanceTo(before ?: here) * GLIDE) else CORNER
             if (isClose && abs(here.y - point.y) < Body.STEP) return true
             if (distance < closest - PROGRESS) {
                 closest = distance
@@ -93,10 +95,18 @@ class Walker(private val controls: Controls) {
 
             if (distance > PRECISION) game.lookAt(Position(point.x, game.eyes?.y ?: here.y, point.z))
             game.walk(if (isClose) null else Walk.FORWARD)
-            game.jump(point.y > here.y + Body.STEP)
+            // En l'air, il continuerait à glisser de côté : après un virage, attendre un peu avant de sauter
+            game.jump(point.y > here.y + Body.STEP && before != null && drift(before, here, point) < MAX_DRIFT)
             before = here
             controls.nextStep()
         }
+    }
+
+    /** Distance parcourue de côté pendant le dernier tick, par rapport à la direction d'un point */
+    private fun drift(before: Position, here: Position, point: Position): Double {
+        val distance = here.flatDistanceTo(point)
+        if (distance < PRECISION) return 0.0
+        return abs((here.x - before.x) * (point.z - here.z) - (here.z - before.z) * (point.x - here.x)) / distance
     }
 
     /** Case suivante en direction d'un point */
@@ -129,5 +139,6 @@ class Walker(private val controls: Controls) {
 
         /** Distance parcourue après avoir lâché la touche, en nombre de pas : 1,2 sur un sol ordinaire, plus la moitié du pas en cours */
         const val GLIDE = 1.7
+        const val MAX_DRIFT = 0.04
     }
 }

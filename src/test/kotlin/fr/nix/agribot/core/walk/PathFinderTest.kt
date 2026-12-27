@@ -124,6 +124,34 @@ class PathFinderTest {
     }
 
     @Test
+    fun `longe un fosse sans passer au-dessus`() {
+        world.dig(1..9, 60..63, -3..0)
+        // Le joueur a le droit de dépasser un peu, tant que son milieu reste au-dessus du sol
+        fun isAboveGround(x: Double, z: Double) = z > 0.89 || x < 1.11 || x > 9.89
+        for (z in 1..3) {
+            val path = path(Spot(12, 64, z))!!
+            (listOf(start) + path).zipWithNext { from, to ->
+                for (step in 0..200) {
+                    val x = from.x + (to.x - from.x) * step / 200
+                    assertTrue(isAboveGround(x, from.z + (to.z - from.z) * step / 200)) { "$x sur $path" }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `s'ecarte de la lave, sauf s'il n'y a pas d'autre chemin`() {
+        world.put(FakeBlock.LAVA, 2..4, 64..64, 1..1)
+        val path = path(Spot(6, 64, 0))!!
+        assertTrue(path.any { it.z < 0 }) { "$path" }
+
+        // Entre un mur et la lave, il reste au milieu, de case en case
+        for (z in listOf(-1, 2)) world.put(FakeBlock.STONE, -30..30, 64..65, z..z)
+        val narrow = path(Spot(6, 64, 0))!!
+        assertTrue(narrow.all { it.z == 0.5 } && narrow.size >= 5) { "$narrow" }
+    }
+
+    @Test
     fun `contourne les pots, sauf s'il n'y a pas d'autre chemin`() {
         world.put(FakeBlock.POT, Spot(0, 64, 3))
         assertTrue(path(Spot(0, 64, 6))!!.size > 1)

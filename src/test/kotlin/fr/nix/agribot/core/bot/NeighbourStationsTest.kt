@@ -110,6 +110,19 @@ class NeighbourStationsTest {
         assertEquals(listOf("ferme"), farm.homes(), farm.report())
     }
 
+    @ParameterizedTest
+    @ValueSource(ints = [1, 2, 3])
+    fun `longe un fosse sans y tomber`(border: Int) {
+        val farm = farm()
+        // Un fossé au milieu du U, bordé d'un chemin plus ou moins large
+        farm.server.world.dig(200 + border + 1..208 - border - 1, 60..63, 1..10 - border - 1)
+        farm.bot.start()
+        farm.finishTour()
+        farm.checkEverythingDoneOnce()
+        assertEquals(listOf("ferme"), farm.homes(), farm.report())
+        assertTrue(farm.server.body.highestFall < 1) { "chute de ${farm.server.body.highestFall} blocs" }
+    }
+
     @Test
     fun `monte sur une estrade pour atteindre une station`() {
         val farm = farm()

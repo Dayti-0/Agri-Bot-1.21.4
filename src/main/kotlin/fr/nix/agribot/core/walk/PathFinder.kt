@@ -17,10 +17,10 @@ import kotlin.math.floor
 internal class PathFinder(terrain: Terrain, overPots: Boolean, private val blocked: Set<Spot>, private val rest: suspend () -> Unit) {
     private class Step(val place: Position, val previous: Step?, val cost: Double, val estimate: Double)
 
-    private val ground = Ground(terrain, overPots, margin = 0.05, blocked)
+    private val ground = Ground(terrain, overPots, careful = true, blocked)
 
-    /** Au départ, le joueur est peut-être collé à un mur */
-    private val departure = Ground(terrain, overPots = true, margin = 0.0)
+    /** Au départ, le joueur est peut-être collé à un mur, ou au bord d'un trou */
+    private val departure = Ground(terrain, overPots = true, careful = false)
 
     /**
      * @param distance Distance qui reste, au moins, depuis un endroit
@@ -29,8 +29,9 @@ internal class PathFinder(terrain: Terrain, overPots: Boolean, private val block
     suspend fun find(start: Position, distance: (Position) -> Double, isArrival: (Position) -> Boolean): List<Position>? {
         val open = PriorityQueue<Step>(compareBy { it.estimate })
         val costs = HashMap<Spot, Double>()
-        fun open(place: Position, previous: Step?, cost: Double) {
+        fun open(place: Position, previous: Step?, length: Double) {
             val spot = place.spot
+            val cost = length + if (ground.isNearHarm(place)) HARM_COST else 0.0
             if (spot in blocked || cost >= (costs[spot] ?: Double.MAX_VALUE)) return
             costs[spot] = cost
             open.add(Step(place, previous, cost, cost + distance(place)))
@@ -71,15 +72,19 @@ internal class PathFinder(terrain: Terrain, overPots: Boolean, private val block
         return path
     }
 
-    private fun isStraight(from: Position, to: Position): Boolean = ground.walk(from, to.x, to.z).let { it != null && abs(it.y - to.y) < 0.1 }
+    private fun isStraight(from: Position, to: Position): Boolean =
+        ground.walk(from, to.x, to.z, safely = true).let { it != null && abs(it.y - to.y) < 0.1 }
 
     private companion object {
-        /** Assez pour une trentaine de blocs autour du joueur */
-        const val MAX_CELLS = 3000
-        const val CELLS_PER_TICK = 60
+        /** Assez pour une quarantaine de blocs autour du joueur */
+        const val MAX_CELLS = 5000
+        const val CELLS_PER_TICK = 100
 
         /** Un détour de quelques pas vaut mieux qu'un saut */
         const val JUMP_COST = 3.0
+
+        /** Longer la lave ou un feu seulement s'il n'y a presque pas d'autre chemin */
+        const val HARM_COST = 6.0
 
         val DIRECTIONS = listOf(1 to 0, -1 to 0, 0 to 1, 0 to -1, 1 to 1, 1 to -1, -1 to 1, -1 to -1)
     }

@@ -28,7 +28,10 @@ class Obstacle(val box: Box, val kind: Kind) {
         /** Pot de fleurs : assez bas pour marcher dessus */
         POT,
 
-        /** Feu, lave, eau profonde... : à ne pas traverser, même si rien n'arrête le joueur */
+        /** Eau où le joueur flotterait */
+        WATER,
+
+        /** Feu, lave, cactus... : à ne pas toucher, et de préférence à ne pas approcher */
         HARMFUL,
     }
 }
