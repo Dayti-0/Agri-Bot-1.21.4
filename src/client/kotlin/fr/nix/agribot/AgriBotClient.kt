@@ -40,13 +40,18 @@ object AgriBotClient : ClientModInitializer {
     lateinit var core: AgriCore
         private set
 
+    private lateinit var game: MinecraftGame
     private lateinit var keys: Keys
+
+    /** Pour le mixin qui empêche le bot de courir */
+    @JvmStatic
+    val isBotWalking: Boolean get() = game.isWalking
 
     override fun onInitializeClient() {
         val client = client
         val writer = BackgroundWriter()
         val journal = Journal(Clock.systemUTC())
-        val game = MinecraftGame(client, isPanel = { it is AgriScreen })
+        game = MinecraftGame(client, isPanel = { it is AgriScreen })
         core = AgriCore(FabricLoader.getInstance().configDir, game, Notices(client) { core.settings.alerts }, journal, writer = writer)
 
         keys = Keys(client, core) { openPanel(null) }

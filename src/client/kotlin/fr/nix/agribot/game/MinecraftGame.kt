@@ -229,6 +229,8 @@ class MinecraftGame(private val client: MinecraftClient, private val isPanel: (S
     /** Touches tenues par le bot */
     private val held = mutableSetOf<KeyBinding>()
 
+    val isWalking: Boolean get() = client.options.forwardKey in held
+
     override fun sneak(on: Boolean) = hold(client.options.sneakKey, on)
 
     override fun walk(direction: Walk?) {

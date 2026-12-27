@@ -24,6 +24,7 @@ import net.minecraft.client.gui.screen.TitleScreen
 import net.minecraft.item.ItemStack
 import net.minecraft.item.Items
 import net.minecraft.server.MinecraftServer
+import net.minecraft.stat.Stats
 import net.minecraft.text.Text
 import net.minecraft.util.math.BlockPos
 import org.lwjgl.glfw.GLFW
@@ -270,13 +271,18 @@ class FarmGameTest {
 
     /** Un seul home pour des stations en U : le bot les repère, puis les fait toutes à pied. L'une l'a déjà été par le joueur. */
     private fun ClientGameTestContext.neighboursOnFoot(server: TestDedicatedServerContext) {
-        onClient { core.save(core.settings.copy(stations = listOf("station1", Horseshoe.HOME, Horseshoe.USELESS_HOME).map { Station(it) })) }
+        onClient {
+            core.save(core.settings.copy(stations = listOf("station1", Horseshoe.HOME, Horseshoe.USELESS_HOME).map { Station(it) }))
+            // « Courir : basculer », laissé en marche par le joueur
+            it.options.sprintToggled.value = true
+            it.options.sprintKey.isPressed = true
+        }
         val trace = StringBuilder() // TEMPORAIRE
         var tick = 0 // TEMPORAIRE
         net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents.END_CLIENT_TICK.register { client -> // TEMPORAIRE
             tick++ // TEMPORAIRE
             val p = client.player // TEMPORAIRE
-            if (p != null && core.bot.isActing) trace.append("TRACE $tick %.2f %.2f %.2f %.0f %.0f ${client.options.forwardKey.isPressed} ${core.bot.task?.key?.removePrefix("agribot.task.")} ${core.bot.task?.args?.joinToString(",")}\n".format(java.util.Locale.ROOT, p.x, p.y, p.z, p.yaw, p.pitch)) // TEMPORAIRE
+            if (p != null && core.bot.isActing) trace.append("TRACE $tick %.2f %.2f %.2f ${client.options.forwardKey.isPressed} ${client.options.sneakKey.isPressed} ${client.options.sprintKey.isPressed} ${p.isSprinting} ${core.bot.task?.key?.removePrefix("agribot.task.")} ${core.bot.task?.args?.joinToString(",")}\n".format(java.util.Locale.ROOT, p.x, p.y, p.z)) // TEMPORAIRE
         } // TEMPORAIRE
         try { // TEMPORAIRE
         sessionWith(server, listOf("station1") + horseshoe.names, byHand = {
@@ -293,7 +299,15 @@ class FarmGameTest {
         waitForDeparture(server)
         server.act {
             checkEquals(listOf("home station1", "home ${Horseshoe.HOME}"), farm.commands.filter { it.startsWith("home") && "graines" !in it && "coffre" !in it }, "homes où le bot est allé")
-            checkEquals(0, farm.damageTaken, "blessures")
+            checkEquals(0, farm.counted(Stats.DAMAGE_TAKEN), "blessures")
+            checkEquals(0, farm.counted(Stats.SPRINT_ONE_CM), "distance en courant")
+            // Pour monter deux fois sur la terrasse, au ras de la lave
+            check(farm.counted(Stats.CROUCH_ONE_CM) > 200) { "le bot ne s'est pas accroupi près de la lave" }
+        }
+        onClient {
+            check(it.options.sprintKey.isPressed) { "la touche du joueur a été relâchée" }
+            it.options.sprintKey.isPressed = true
+            it.options.sprintToggled.value = false
         }
     }
 

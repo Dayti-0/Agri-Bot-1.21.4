@@ -8,6 +8,12 @@ import kotlin.math.abs
 import kotlin.math.floor
 
 /**
+ * Point d'un chemin.
+ * @param isRisky De quoi se blesser est tout près
+ */
+internal data class Waypoint(val place: Position, val isRisky: Boolean)
+
+/**
  * Trouve un chemin à pied : d'abord de case en case, puis en lignes droites.
  *
  * @param overPots Marcher aussi sur les pots de fleurs, au lieu de les contourner
@@ -26,7 +32,7 @@ internal class PathFinder(terrain: Terrain, overPots: Boolean, private val block
      * @param distance Distance qui reste, au moins, depuis un endroit
      * @return les points où passer, ou null s'il n'y a pas de chemin
      */
-    suspend fun find(start: Position, distance: (Position) -> Double, isArrival: (Position) -> Boolean): List<Position>? {
+    suspend fun find(start: Position, distance: (Position) -> Double, isArrival: (Position) -> Boolean): List<Waypoint>? {
         val open = PriorityQueue<Step>(compareBy { it.estimate })
         val costs = HashMap<Spot, Double>()
         fun open(place: Position, previous: Step?, length: Double) {
@@ -54,20 +60,22 @@ internal class PathFinder(terrain: Terrain, overPots: Boolean, private val block
                 val z = step.place.z + dz
                 val walked = ground.walk(step.place, x, z)
                 val next = walked ?: (if (dx == 0 || dz == 0) ground.jump(step.place, x, z) else null) ?: continue
+                // Accroupi, le joueur ne descend pas une marche. Debout, il irait trop loin.
+                if (walked == null && next.y < step.place.y && ground.isNearHarm(next)) continue
                 open(next, step, step.cost + step.place.flatDistanceTo(next) + if (walked == null) JUMP_COST else 0.0)
             }
         }
     }
 
-    /** Coupe au plus court entre les cases du chemin */
-    private fun shorten(start: Position, cells: List<Position>): List<Position> {
-        val path = mutableListOf<Position>()
+    /** Coupe au plus court entre les cases du chemin, sauf près de ce qui blesse */
+    private fun shorten(start: Position, cells: List<Position>): List<Waypoint> {
+        val path = mutableListOf<Waypoint>()
         var from = start
         var index = 0
         while (index < cells.size) {
             while (index + 1 < cells.size && isStraight(from, cells[index + 1])) index++
             from = cells[index++]
-            path.add(from)
+            path.add(Waypoint(from, ground.isNearHarm(from)))
         }
         return path
     }

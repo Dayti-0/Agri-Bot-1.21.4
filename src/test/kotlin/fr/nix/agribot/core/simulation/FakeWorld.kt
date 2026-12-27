@@ -6,6 +6,7 @@ import fr.nix.agribot.core.game.Obstacle
 import fr.nix.agribot.core.game.Position
 import fr.nix.agribot.core.game.Spot
 import fr.nix.agribot.core.game.Terrain
+import fr.nix.agribot.core.game.Walk
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.hypot
@@ -120,7 +121,7 @@ class FakeBody(private val world: FakeWorld) {
     private var ticksBeforeJump = 0
     var isFlying = false
 
-    /** 1 en marchant. Un effet de vitesse ou la course l'augmentent. */
+    /** 1 en marchant. Un effet de vitesse l'augmente, mais seulement au sol. */
     var speed = 1.0
 
     private var fall = 0.0
@@ -141,17 +142,19 @@ class FakeBody(private val world: FakeWorld) {
         isOnGround = false
     }
 
-    /** Avance d'un tick. ([pushX], [pushZ]) est la direction des touches de marche, de longueur 1 ou nulle. */
-    fun tick(pushX: Double, pushZ: Double, jump: Boolean, sneak: Boolean) {
+    /** Avance d'un tick. ([aheadX], [aheadZ]) est la direction du regard, de longueur 1. */
+    fun tick(aheadX: Double, aheadZ: Double, walk: Walk?, jump: Boolean, sneak: Boolean) {
         ticksBeforeJump = if (jump) maxOf(0, ticksBeforeJump - 1) else 0
         if (jump && isOnGround && !isFlying && ticksBeforeJump == 0) {
             speedY = 0.42
             ticksBeforeJump = 10
         }
-        val strength = 0.98 * speed * if (isFlying) 0.05 else if (isOnGround) 0.1 else 0.02
+        val direction = if (walk == null) 0.0 else if (walk == Walk.FORWARD) 1.0 else -1.0
+        val pace = if (sneak && !isFlying) 0.3 else 1.0
+        val push = 0.98 * direction * pace * if (isFlying) 0.05 else if (isOnGround) 0.1 * speed else 0.02
         val friction = if (isOnGround) 0.546 else 0.91
-        speedX += pushX * strength
-        speedZ += pushZ * strength
+        speedX += aheadX * push
+        speedZ += aheadZ * push
         // En vol, ces touches font monter et descendre
         if (isFlying) speedY += (if (jump) 0.15 else 0.0) - if (sneak) 0.15 else 0.0
         val before = position.y

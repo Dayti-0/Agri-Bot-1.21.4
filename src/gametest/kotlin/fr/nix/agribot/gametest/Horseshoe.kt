@@ -5,7 +5,7 @@ import net.minecraft.util.math.BlockPos
 
 /**
  * Sept stations en U autour d'un seul home, avec de quoi gêner un marcheur : une clôture au milieu, un canal,
- * une terrasse plus haute d'un bloc, et sur le chemin le plus court, de la lave et un feu de camp.
+ * de la lave et un feu de camp sur le chemin le plus court, et une terrasse où l'on ne monte qu'au ras de la lave.
  * Deux autres pots de fleurs ne sont pas des stations.
  */
 class Horseshoe(private val farm: FarmServer) {
@@ -25,8 +25,13 @@ class Horseshoe(private val farm: FarmServer) {
         // Rien qui brûle : la lave y mettrait le feu
         for (z in -1..6) farm.put(Blocks.NETHER_BRICK_FENCE, at(4, z))
         for (x in 1..3) farm.put(Blocks.WATER, at(x, 6, up = -1))
-        for (x in 5..10) for (z in -1..9) farm.put(Blocks.STONE_BRICKS, at(x, z))
-        farm.put(Blocks.LAVA, at(2, 8, up = -1))
+        // La terrasse est entourée d'un mur, ouvert seulement en (7, 9)
+        for (x in 5..10) for (z in -1..9) {
+            farm.put(Blocks.STONE_BRICKS, at(x, z))
+            if (x == 5 || x == 10 || z == -1 || z == 9 && x != 7) farm.put(Blocks.STONE_BRICKS, at(x, z, up = 1), at(x, z, up = 2))
+        }
+        farm.put(Blocks.STONE_BRICKS, at(8, 10), at(8, 10, up = 1))
+        farm.put(Blocks.LAVA, at(8, 9), at(2, 8, up = -1))
         farm.put(Blocks.CAMPFIRE, at(7, 2, up = 1))
         farm.put(Blocks.POTTED_POPPY, poppy)
         farm.put(Blocks.FLOWER_POT, caged)

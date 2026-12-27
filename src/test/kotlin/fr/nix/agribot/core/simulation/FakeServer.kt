@@ -247,9 +247,8 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
     }
 
     private fun moveBody() {
-        val flat = hypot(look.x, look.z)
-        val push = if (walking == null || flat < 1e-6) 0.0 else if (walking == Walk.FORWARD) 1 / flat else -1 / flat
-        body.tick(look.x * push, look.z * push, isJumping, isSneaking)
+        val flat = maxOf(hypot(look.x, look.z), 1e-6)
+        body.tick(look.x / flat, look.z / flat, walking, isJumping, isSneaking)
     }
 
     /** Le serveur place le joueur, tourné vers un point */

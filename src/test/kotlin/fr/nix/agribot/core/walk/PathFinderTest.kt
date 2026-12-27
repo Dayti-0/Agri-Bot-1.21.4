@@ -15,9 +15,12 @@ class PathFinderTest {
     private val world = FakeWorld()
     private val start = Position(0.5, 64.0, 0.5)
 
-    private fun path(to: Spot, from: Position = start, overPots: Boolean = false, blocked: Set<Spot> = emptySet()): List<Position>? {
+    private fun path(to: Spot, from: Position = start, overPots: Boolean = false, blocked: Set<Spot> = emptySet()): List<Position>? =
+        waypoints(to, from, overPots, blocked)?.map { it.place }
+
+    private fun waypoints(to: Spot, from: Position = start, overPots: Boolean = false, blocked: Set<Spot> = emptySet()): List<Waypoint>? {
         val goal = Position(to.x + 0.5, to.y.toDouble(), to.z + 0.5)
-        var path: List<Position>? = null
+        var path: List<Waypoint>? = null
         val script = TickScript()
         script.start {
             path = PathFinder(world, overPots, blocked, rest = script::nextTick).find(from, { it.flatDistanceTo(goal) }) { it.spot == to }
@@ -147,8 +150,21 @@ class PathFinderTest {
 
         // Entre un mur et la lave, il reste au milieu, de case en case
         for (z in listOf(-1, 2)) world.put(FakeBlock.STONE, -30..30, 64..65, z..z)
-        val narrow = path(Spot(6, 64, 0))!!
-        assertTrue(narrow.all { it.z == 0.5 } && narrow.size >= 5) { "$narrow" }
+        val narrow = waypoints(Spot(6, 64, 0))!!
+        assertTrue(narrow.all { it.place.z == 0.5 } && narrow.size >= 5) { "$narrow" }
+        assertEquals((1..5).toList(), narrow.filter { it.isRisky }.map { it.place.spot.x })
+    }
+
+    @Test
+    fun `a cote de la lave, monte une marche mais n'en descend pas`() {
+        room()
+        dig(-4..4, 64..66, 3..3)
+        world.put(FakeBlock.STONE, -4..4, 64..64, 3..8)
+        assertNotNull(path(Spot(0, 64, 0), from = Position(0.5, 65.0, 6.5)))
+        // Des flaques tout le long de la marche, sauf au milieu
+        for (x in listOf(-4..-1, 1..4)) world.put(FakeBlock.LAVA, x, 64..64, 2..2)
+        assertNotNull(path(Spot(0, 65, 6)))
+        assertNull(path(Spot(0, 64, 0), from = Position(0.5, 65.0, 6.5)))
     }
 
     @Test

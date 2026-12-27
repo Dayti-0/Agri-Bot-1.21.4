@@ -5,6 +5,7 @@ import fr.nix.agribot.core.game.Spot
 import fr.nix.agribot.core.game.Walk
 import fr.nix.agribot.core.walk.Body
 import fr.nix.agribot.core.walk.PathFinder
+import fr.nix.agribot.core.walk.Waypoint
 import fr.nix.agribot.core.walk.aimPoints
 import fr.nix.agribot.core.walk.potCenter
 import kotlin.math.abs
@@ -12,6 +13,9 @@ import kotlin.math.abs
 /** Va à pied d'une station à l'autre, avec les mêmes touches que le joueur. */
 class Walker(private val controls: Controls) {
     private val game get() = controls.game
+
+    /** Endroit où se trouvait le joueur au tick précédent, null s'il est à l'arrêt */
+    private var before: Position? = null
 
     /**
      * Se place à portée d'un pot et le regarde. Ne bouge pas s'il y est déjà : dans un petit U, tourner la tête suffit souvent.
@@ -34,7 +38,7 @@ class Walker(private val controls: Controls) {
             if (isInReach || here.spot == goal) useless.add(here.spot)
             val path = findPath(here, pot, useless, blocked) ?: return false
             follow(path)?.let(blocked::add)
-            goal = path.last().spot
+            goal = path.last().place.spot
         }
         return false
     }
@@ -50,7 +54,7 @@ class Walker(private val controls: Controls) {
         }
     }
 
-    private suspend fun findPath(from: Position, pot: Spot, useless: Set<Spot>, blocked: Set<Spot>): List<Position>? {
+    private suspend fun findPath(from: Position, pot: Spot, useless: Set<Spot>, blocked: Set<Spot>): List<Waypoint>? {
         val target = pot.potCenter
         suspend fun find(overPots: Boolean) = PathFinder(game.terrain, overPots, blocked, rest = controls::nextTick).find(
             start = from,
@@ -67,43 +71,68 @@ class Walker(private val controls: Controls) {
     }
 
     /** Suit un chemin. @return la case où quelque chose arrête le joueur, ou null s'il est arrivé */
-    private suspend fun follow(path: List<Position>): Spot? {
+    private suspend fun follow(path: List<Waypoint>): Spot? {
         try {
-            for (point in path) if (!walkTo(point, isLast = point === path.last())) return game.position?.let { nextSpot(it, point) }
+            for ((point, next) in path.zip(path.drop(1) + null)) {
+                val isNextRisky = next?.isRisky == true
+                val isThere = walkTo(point.place, mustStop = next == null || isNextRisky, carefully = point.isRisky) &&
+                    (!isNextRisky || center(point.place))
+                if (!isThere) return game.position?.let { nextSpot(it, point.place) }
+            }
             return null
         } finally {
-            game.walk(null)
-            game.jump(false)
+            releaseKeys()
         }
     }
 
-    /** @return false si le joueur n'avance plus */
-    private suspend fun walkTo(point: Position, isLast: Boolean): Boolean {
-        var before: Position? = null
+    /** Repart de l'arrêt et du milieu de la case, pour passer à bonne distance de ce qui blesse */
+    private suspend fun center(point: Position): Boolean {
+        releaseKeys()
+        controls.waitUntilStill()
+        return walkTo(point, mustStop = true, carefully = true)
+    }
+
+    private fun releaseKeys() {
+        game.walk(null)
+        game.jump(false)
+        game.sneak(false)
+        before = null
+    }
+
+    /**
+     * @param carefully Accroupi, à petits pas : le joueur s'arrête presque net, et ne tombe pas d'un bord
+     * @return false si le joueur n'avance plus
+     */
+    private suspend fun walkTo(point: Position, mustStop: Boolean, carefully: Boolean): Boolean {
         var closest = Double.MAX_VALUE
         var patience = STUCK_TICKS
         while (true) {
             val here = game.position ?: return false
+            val last = before ?: here
             val distance = here.flatDistanceTo(point)
             // Il glisse encore un peu après avoir lâché la touche : la lâcher un peu avant
-            val isClose = distance <= if (isLast) maxOf(PRECISION, here.flatDistanceTo(before ?: here) * GLIDE) else CORNER
-            if (isClose && abs(here.y - point.y) < Body.STEP) return true
+            val isClose = distance <= if (mustStop) maxOf(PRECISION, here.flatDistanceTo(last) * GLIDE) else CORNER
+            val isFallingOnIt = here.y < last.y && here.y > point.y
+            if (isClose && (isFallingOnIt || abs(here.y - point.y) < Body.STEP)) return true
             if (distance < closest - PROGRESS) {
                 closest = distance
                 patience = STUCK_TICKS
             } else if (--patience == 0) return false
 
             if (distance > PRECISION) game.lookAt(Position(point.x, game.eyes?.y ?: here.y, point.z))
-            game.walk(if (isClose) null else Walk.FORWARD)
+            game.sneak(carefully)
+            val isReady = game.isSneaking || !carefully
+            game.walk(if (isReady && !(isClose && mustStop)) Walk.FORWARD else null)
             // En l'air, il continuerait à glisser de côté : après un virage, attendre un peu avant de sauter
-            game.jump(point.y > here.y + Body.STEP && before != null && drift(before, here, point) < MAX_DRIFT)
+            game.jump(isReady && point.y > here.y + Body.STEP && drift(here, point) < MAX_DRIFT)
             before = here
             controls.nextStep()
         }
     }
 
     /** Distance parcourue de côté pendant le dernier tick, par rapport à la direction d'un point */
-    private fun drift(before: Position, here: Position, point: Position): Double {
+    private fun drift(here: Position, point: Position): Double {
+        val before = before ?: return 0.0
         val distance = here.flatDistanceTo(point)
         if (distance < PRECISION) return 0.0
         return abs((here.x - before.x) * (point.z - here.z) - (here.z - before.z) * (point.x - here.x)) / distance

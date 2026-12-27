@@ -41,7 +41,7 @@ class NeighbourStationsTest {
     private fun Farm.checkEverythingDoneOnce(plantings: Int = 1) {
         assertEquals(List(server.stations.size) { plantings }, server.stations.map { it.plantings }, report())
         assertTrue(server.stations.all { it.bucketsPoured >= 8 }) { report() }
-        assertEquals(0, server.body.burns, report())
+        assertEquals(0, server.body.burns) { "brûlures, ${report()}" }
         assertTrue(server.keysHeld.isEmpty()) { report() }
     }
 
@@ -135,6 +135,24 @@ class NeighbourStationsTest {
         farm.checkEverythingDoneOnce()
         assertEquals(listOf("ferme"), farm.homes(), farm.report())
         assertTrue(farm.server.jumps > 0)
+    }
+
+    @ParameterizedTest
+    @ValueSource(doubles = [1.0, 1.4, 2.0])
+    fun `monte une marche entre deux flaques de lave`(speed: Double) {
+        val farm = farm()
+        val world = farm.server.world
+        world.put(FakeBlock.STONE, 212..216, 64..64, 0..12)
+        for (x in 211..217) for (z in -1..13) if (x == 211 || x == 217 || z == -1 || z == 13) world.put(FakeBlock.LAVA, Spot(x, 64, z))
+        world.remove(Spot(211, 64, 6))
+        val high = Spot(215, 65, 10)
+        farm.server.addPot(high)
+        farm.server.body.speed = speed
+        farm.configure { it.copy(stations = listOf(Station("ferme", pots = (pots + high).map { pot -> Pot(pot) }))) }
+        farm.bot.start()
+        farm.finishTour()
+        farm.checkEverythingDoneOnce()
+        assertEquals(listOf("ferme"), farm.homes(), farm.report())
     }
 
     @ParameterizedTest

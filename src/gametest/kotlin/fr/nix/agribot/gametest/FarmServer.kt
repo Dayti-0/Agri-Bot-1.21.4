@@ -25,10 +25,12 @@ import net.minecraft.server.MinecraftServer
 import net.minecraft.server.command.CommandManager
 import net.minecraft.server.network.ServerConfigurationNetworkHandler
 import net.minecraft.server.network.ServerPlayerEntity
+import net.minecraft.stat.StatHandler
 import net.minecraft.stat.Stats
 import net.minecraft.text.Text
 import net.minecraft.util.ActionResult
 import net.minecraft.util.Hand
+import net.minecraft.util.Identifier
 import net.minecraft.util.math.BlockPos
 import net.minecraft.util.math.Vec3d
 import kotlin.math.atan2
@@ -85,9 +87,10 @@ class FarmServer(private val texts: ServerTexts = ServerTexts()) {
     var farmInventory: List<ItemStack> = emptyList()
         private set
 
-    /** Blessures reçues par le joueur, comptées quand il s'en va */
-    var damageTaken = 0
-        private set
+    private var statistics: StatHandler? = null
+
+    /** Ce que le jeu avait compté pour le joueur la dernière fois qu'il est parti, par exemple ses blessures */
+    fun counted(statistic: Identifier): Int = statistics?.getStat(Stats.CUSTOM, statistic) ?: 0
 
     val player: ServerPlayerEntity? get() = server.playerManager.playerList.firstOrNull()
 
@@ -205,7 +208,7 @@ class FarmServer(private val texts: ServerTexts = ServerTexts()) {
     }
 
     private fun leave(player: ServerPlayerEntity) {
-        damageTaken = player.statHandler.getStat(Stats.CUSTOM, Stats.DAMAGE_TAKEN)
+        statistics = player.statHandler
         if (isChangingServer) return
         if (isAtFarm) keepInventory(player)
         isAtFarm = false
