@@ -11,7 +11,7 @@ Mod Fabric pour Minecraft 1.21.4 qui s'occupe des stations de croissance de Surv
 ## Installer
 
 1. Installer [Fabric Loader](https://fabricmc.net/use/installer/) 0.18.4 ou plus récent pour **Minecraft 1.21.4**.
-2. Mettre dans le dossier `mods` : [Fabric API](https://modrinth.com/mod/fabric-api) 0.119.4 ou plus récent, [Fabric Language Kotlin](https://modrinth.com/mod/fabric-language-kotlin) 1.13.8 ou plus récent, et `agribot-2.0.0.jar`.
+2. Mettre dans le dossier `mods` : [Fabric API](https://modrinth.com/mod/fabric-api) 0.119.4 ou plus récent, [Fabric Language Kotlin](https://modrinth.com/mod/fabric-language-kotlin) 1.13.8 ou plus récent, et le `.jar` d'AgriBot.
 
 Le `.jar` du mod se trouve sur GitHub : onglet **Actions**, dernier « Build » réussi, fichier `agribot` en bas de la page. Prendre celui qui ne finit pas par `-sources`.
 
@@ -21,7 +21,7 @@ Le `.jar` du mod se trouve sur GitHub : onglet **Actions**, dernier « Build » 
 
 Le panneau s'ouvre avec la touche **J** en jeu, ou avec le bouton **AgriBot** de la liste des serveurs et du menu de pause. Chaque réglage est enregistré dès qu'il change.
 
-1. **Stations** : le nom du home de chaque station, dans l'ordre de visite. « Ajouter une série » crée d'un coup `station1` à `station12`.
+1. **Stations** : le nom du home de chaque station, dans l'ordre de visite. « Ajouter une série » crée d'un coup `station1` à `station12`. Des stations côte à côte ? [Un seul home suffit](#des-stations-côte-à-côte).
 2. **Culture** : la plante, le boost et la durée de l'eau.
 3. **Coffres** : le home du coffre à seaux, et celui du coffre à graines si vous en avez un.
 4. **Connexion** : le mot de passe de `/login`.
@@ -48,12 +48,30 @@ Pendant que le bot travaille, le jeu peut rester en arrière-plan. Un bandeau da
 
 Deux autres touches, sans affectation au départ, démarrent et mettent en pause le bot : Options, Commandes, AgriBot.
 
+### Des stations côte à côte
+
+Pour des stations voisines, disposées en U par exemple, un seul home suffit : le bot va de l'une à l'autre à pied.
+
+1. En jeu, créez un home près des stations, là où l'on peut marcher.
+2. Bot arrêté et joueur sur le serveur, ouvrez la page **Stations**, écrivez le nom de ce home et cliquez sur « Repérer les stations ».
+
+Le bot s'y téléporte et cherche les pots de fleurs jusqu'à 24 blocs autour de lui. Il ouvre chacun d'eux pour savoir si c'est une station, puis passe voir où mènent les autres homes de la liste. Ceux qui menaient aux mêmes stations quittent la liste : vous pouvez les supprimer sur le serveur pour libérer de la place. Ce que le mod savait de chaque station est gardé.
+
+![Le plan d'une ferme en U, dans la page Stations](docs/images/stations.jpg)
+
+- Le plan de la page Stations les montre vues du dessus, dans l'ordre de visite. Cliquez sur l'une d'elles pour que le bot la saute.
+- Le bot contourne les murs, les clôtures, les trous, l'eau et ce qui blesse. Il monte et descend une marche d'un bloc.
+- Il ne court jamais, et s'il doit passer au ras de la lave ou d'un feu, il s'accroupit.
+- Après avoir ajouté ou déplacé une station, cliquez sur « Repérer à nouveau ».
+- Une station isolée garde son propre home.
+
 ### Ce qu'il fait tout seul
 
 - Il récolte les stations prêtes en même temps pendant un seul passage. Une station décalée a son propre passage.
 - Il arrose seulement si l'eau ne tient pas jusqu'à la récolte, et revient arroser entre deux récoltes s'il le faut.
 - Il évite le redémarrage quotidien du serveur, et garde un seul seau sur lui le matin si vous le voulez.
 - Il tient compte de ce que vous faites à la main : il ne refait pas une station que vous venez de récolter et de semer.
+- Si vous jouez déjà sur le serveur, il continue avec votre connexion, sans renvoyer `/login`.
 
 ### Quand quelque chose se passe mal
 
@@ -64,6 +82,7 @@ Deux autres touches, sans affectation au départ, démarrent et mettent en pause
 | Déconnexions ou renvois répétés | Il espace ses retours et vous prévient. |
 | Serveur injoignable | Il réessaie, de moins en moins souvent. |
 | Une station échoue | Nouvel essai, puis reconnexion, puis il la saute et vous prévient. |
+| Un pot de fleurs a disparu, ou un mur le cache | Pareil, et le journal dit lequel. |
 | Event qui téléporte tout le monde | Il se déconnecte et revient plus tard. |
 | Captcha | Il vous appelle et attend votre réponse. |
 | Compte connecté ailleurs | Il se met en pause. |
@@ -91,7 +110,7 @@ Tout est dans `config/agribot/` :
 | `stats.json` | Statistiques |
 | `journal.log` | Ce que le mod a fait |
 
-Le mot de passe n'est envoyé qu'au serveur configuré. Il est retiré des journaux et des rapports. La clé API peut aussi venir de la variable d'environnement `MISTRAL_API_KEY`.
+Le mot de passe n'est envoyé qu'au serveur configuré, une fois par connexion, sauf si le serveur le redemande. Il est retiré des journaux et des rapports. La clé API peut aussi venir de la variable d'environnement `MISTRAL_API_KEY`.
 
 Un fichier modifié à la main peut contenir une erreur : seule la valeur impossible est remplacée. Un fichier illisible est gardé sous le nom `.corrompu`, et la dernière sauvegarde le remplace.
 

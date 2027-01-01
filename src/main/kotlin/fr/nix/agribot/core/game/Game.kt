@@ -54,6 +54,9 @@ interface Game {
     /** Nombre d'arrivées sur un serveur : il augmente à chaque connexion et à chaque transfert vers un autre serveur */
     val arrivals: Int
 
+    /** Le joueur vient d'un autre serveur du même réseau : sa connexion n'a pas été coupée entre les deux */
+    val isTransferred: Boolean
+
     /** Adresse du serveur actuel, null en solo ou hors ligne */
     val serverAddress: String?
 
@@ -64,10 +67,20 @@ interface Game {
     val playerName: String
     val position: Position?
 
+    /** Yeux du joueur, plus bas quand il est accroupi */
+    val eyes: Position?
+
+    /** Bloc visé, celui qui reçoit le clic droit. Il change un tick après [lookAt] ou un déplacement. */
+    val aimedBlock: Spot?
+    val terrain: Terrain
+
     /** Les 36 cases du joueur, null pour une case vide. Voir [InventorySlots]. */
     val inventory: List<Item?>
     val selectedSlot: Int
     val isSneaking: Boolean
+
+    /** Certains serveurs laissent voler leurs joueurs. Se poser au sol arrête le vol. */
+    val isFlying: Boolean
 
     /** Menu ouvert, null s'il n'y en a pas */
     val menu: Menu?
@@ -93,8 +106,12 @@ interface Game {
     fun useItem()
     fun sneak(on: Boolean)
 
+    /** Tourne la tête vers un point */
+    fun lookAt(point: Position)
+
     /** Marche dans une direction, ou s'arrête avec null */
     fun walk(direction: Walk?)
+    fun jump(on: Boolean)
 
     /** Clique sur une case du menu ouvert */
     fun click(slot: Int, click: Click)

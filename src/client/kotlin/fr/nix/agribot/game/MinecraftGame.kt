@@ -7,6 +7,7 @@ import fr.nix.agribot.core.game.Item
 import fr.nix.agribot.core.game.Link
 import fr.nix.agribot.core.game.Menu
 import fr.nix.agribot.core.game.Position
+import fr.nix.agribot.core.game.Spot
 import fr.nix.agribot.core.game.Walk
 import fr.nix.agribot.core.server.ServerAddress
 import fr.nix.agribot.mixin.MinecraftClientAccessor
@@ -27,13 +28,25 @@ import net.minecraft.client.gui.widget.ButtonWidget
 import net.minecraft.client.network.ServerInfo
 import net.minecraft.client.option.KeyBinding
 import net.minecraft.client.option.ServerList
+import net.minecraft.entity.Entity
+import net.minecraft.entity.decoration.ArmorStandEntity
+import net.minecraft.entity.decoration.InteractionEntity
 import net.minecraft.item.ItemStack
+import net.minecraft.network.ClientConnection
 import net.minecraft.registry.Registries
 import net.minecraft.screen.GenericContainerScreenHandler
 import net.minecraft.screen.ScreenHandler
 import net.minecraft.screen.slot.SlotActionType
 import net.minecraft.util.Formatting
+import net.minecraft.util.hit.BlockHitResult
+import net.minecraft.util.hit.EntityHitResult
+import net.minecraft.util.hit.HitResult
+import net.minecraft.util.math.MathHelper
+import java.lang.ref.WeakReference
+import kotlin.math.atan2
+import kotlin.math.hypot
 import net.minecraft.client.network.ServerAddress as MinecraftServerAddress
+import net.minecraft.item.Item as MinecraftItem
 
 /**
  * Le vrai jeu, vu et commandé par le bot. À utiliser seulement depuis le thread du jeu.
@@ -60,10 +73,17 @@ class MinecraftGame(private val client: MinecraftClient, private val isPanel: (S
 
     override var arrivals = 0
         private set
+    override var isTransferred = false
+        private set
+
+    /** Connexion de la dernière arrivée : un réseau la garde quand il fait passer le joueur d'un serveur à l'autre */
+    private var connection: WeakReference<ClientConnection>? = null
 
     /** À appeler à chaque arrivée sur un serveur */
-    fun onJoin() {
+    fun onJoin(connection: ClientConnection) {
         arrivals++
+        isTransferred = connection === this.connection?.get()
+        this.connection = WeakReference(connection)
     }
 
     override val serverAddress: String? get() = client.currentServerEntry?.address?.takeIf { client.world != null }
@@ -117,6 +137,35 @@ class MinecraftGame(private val client: MinecraftClient, private val isPanel: (S
 
     override val position: Position? get() = player?.let { Position(it.x, it.y, it.z) }
 
+    override val eyes: Position? get() = player?.eyePos?.let { Position(it.x, it.y, it.z) }
+
+    override val terrain = MinecraftTerrain(client)
+
+    override val aimedBlock: Spot?
+        get() = when (val target = client.crosshairTarget) {
+            is BlockHitResult -> if (target.type == HitResult.Type.BLOCK) target.blockPos.toSpot() else null
+            is EntityHitResult -> potUnder(target.entity)
+            else -> null
+        }
+
+    /** Des plugins posent une entité invisible sur un pot, un peu plus haut ou plus bas, pour y recevoir les clics */
+    private fun potUnder(entity: Entity): Spot? {
+        if (entity !is InteractionEntity && entity !is ArmorStandEntity) return null
+        val pos = entity.blockPos
+        return listOf(pos, pos.up(), pos.down()).map { it.toSpot() }.find { terrain.potAt(it) != null }
+    }
+
+    override fun lookAt(point: Position) {
+        val player = player ?: return
+        val eyes = player.eyePos
+        val x = point.x - eyes.x
+        val z = point.z - eyes.z
+        val distance = hypot(x, z)
+        // Par le plus court : le jeu, lui, ne ramène jamais cet angle entre -180 et 180
+        if (distance > 0.01) player.yaw += MathHelper.wrapDegrees(Math.toDegrees(atan2(-x, z)).toFloat() - player.yaw)
+        player.pitch = Math.toDegrees(-atan2(point.y - eyes.y, distance)).toFloat()
+    }
+
     override val inventory: List<Item?>
         get() {
             val inventory = player?.inventory ?: return EMPTY_INVENTORY
@@ -126,6 +175,7 @@ class MinecraftGame(private val client: MinecraftClient, private val isPanel: (S
     override val selectedSlot: Int get() = player?.inventory?.selectedSlot ?: 0
 
     override val isSneaking: Boolean get() = player?.isSneaking ?: false
+    override val isFlying: Boolean get() = player?.abilities?.flying ?: false
 
     override fun command(command: String) {
         client.networkHandler?.sendChatCommand(command)
@@ -188,12 +238,16 @@ class MinecraftGame(private val client: MinecraftClient, private val isPanel: (S
     /** Touches tenues par le bot */
     private val held = mutableSetOf<KeyBinding>()
 
+    val isWalking: Boolean get() = client.options.forwardKey in held
+
     override fun sneak(on: Boolean) = hold(client.options.sneakKey, on)
 
     override fun walk(direction: Walk?) {
         hold(client.options.forwardKey, direction == Walk.FORWARD)
         hold(client.options.backKey, direction == Walk.BACKWARD)
     }
+
+    override fun jump(on: Boolean) = hold(client.options.jumpKey, on)
 
     override fun releaseKeys() = held.toList().forEach { hold(it, false) }
 
@@ -222,8 +276,10 @@ class MinecraftGame(private val client: MinecraftClient, private val isPanel: (S
 
         fun ItemStack.toItem(): Item? {
             if (isEmpty) return null
-            val id = Registries.ITEM.getId(item)
-            return Item(if (id.namespace == "minecraft") id.path else id.toString(), count, maxCount)
+            return Item(item.shortName, count, maxCount)
         }
     }
 }
+
+/** Identifiant sans « minecraft: » */
+val MinecraftItem.shortName: String get() = Registries.ITEM.getId(this).let { if (it.namespace == "minecraft") it.path else it.toString() }

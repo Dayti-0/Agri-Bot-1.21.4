@@ -1,5 +1,33 @@
 # Nouveautés
 
+## 2.1.1
+
+### Corrigé
+
+- Le bot renvoyait `/login` et le mot de passe alors que vous étiez déjà identifié : quand vous le démarriez en pleine partie, quand il prenait la main pendant que vous jouiez, et après un renvoi au hub. Il ne l'envoie plus qu'en se connectant, ou si le serveur le redemande. Le journal dit ce qu'il a fait.
+- Quand le serveur d'identification mettait deux secondes ou plus à envoyer le joueur au hub, le bot s'y croyait déjà à la ferme, puis recommençait son arrivée. Il attend maintenant le passage au hub.
+
+## 2.1.0
+
+### Nouveau
+
+- **Un seul home pour des stations voisines.** Donnez son nom dans la page Stations : le bot repère les pots de fleurs autour, puis fait toutes les stations à pied, par le chemin le plus court. Dans une ferme en U, il part d'un bout et suit le U jusqu'à l'autre. Les homes devenus inutiles quittent la liste, sans rien perdre de ce que le mod savait de leurs stations.
+- **Plan des stations** vu du dessus : un clic en fait sauter une, un autre la remet.
+
+### Changé
+
+- Le bot vise le pot de fleurs avant chaque clic, même quand s'accroupir déplace son regard.
+
+### Corrigé
+
+- Un semis dont une coupure avait caché le résultat pouvait manquer dans les statistiques.
+
+## 2.0.1
+
+### Corrigé
+
+- Cliquer sur une plante faisait remonter la page Culture. Dans tout le panneau, une page ne bouge plus sous la souris quand on clique.
+
 ## 2.0.0
 
 Refonte complète. Les réglages et les statistiques de la version 1 sont repris au premier lancement.

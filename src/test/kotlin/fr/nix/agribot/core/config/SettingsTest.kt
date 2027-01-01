@@ -27,7 +27,7 @@ class SettingsTest {
     @Test
     fun `des reglages enregistres sont relus a l'identique`() {
         val settings = Settings(
-            stations = listOf(Station("st1"), Station("st2", enabled = false)),
+            stations = listOf(Station("st1"), Station("st2", enabled = false), Station("ferme", pots = listOf(Pot(-12, 64, 8), Pot(-10, 64, 8, enabled = false)))),
             homes = Homes(buckets = "", seeds = "graines"),
             crop = CropSettings("Tomates", 12.5f, 300),
             hud = HudSettings(corner = HudCorner.BOTTOM_RIGHT),
@@ -53,6 +53,20 @@ class SettingsTest {
         assertEquals(29f, settings.crop.boost)
         assertEquals(listOf(Station("st1")), settings.stations)
         assertEquals(Homes(), settings.homes)
+    }
+
+    @Test
+    fun `des pots abimes ou en double sont retires`() {
+        val settings = load("""{"stations": [
+            {"name": "st1", "pots": null},
+            {"name": "ferme", "pots": [{"x": 1, "y": 64, "z": 2}, null, {"x": 1, "y": 64, "z": 2}, {"x": 3, "y": 64, "z": 2, "enabled": false}]},
+            {"name": "serre", "pots": [{"x": 3, "y": 64, "z": 2}, {"x": 5, "y": 64, "z": 2}]}
+        ]}""")
+        assertEquals(listOf(
+            Station("st1"),
+            Station("ferme", pots = listOf(Pot(1, 64, 2), Pot(3, 64, 2, enabled = false))),
+            Station("serre", pots = listOf(Pot(5, 64, 2))),
+        ), settings.stations)
     }
 
     @Test

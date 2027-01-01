@@ -28,8 +28,14 @@ data class Settings(
     val serverTexts: ServerTexts = ServerTexts(),
     val prices: Map<String, PlantPrice> = emptyMap(),
 ) {
-    /** Noms des stations à visiter, dans l'ordre */
-    val activeStations: List<String> get() = stations.filter { it.enabled && it.name.isNotBlank() }.map { it.name }
+    /** Stations à visiter, dans l'ordre */
+    val stops: List<Stop> get() = stations.filter { it.enabled && it.name.isNotBlank() }.flatMap { it.stops }.filter { it.enabled }
+
+    /** Leurs noms */
+    val activeStations: List<String> get() = stops.map { it.name }
+
+    /** Station qui porte ce nom, même désactivée */
+    fun stop(name: String): Stop = stations.firstNotNullOfOrNull { station -> station.stops.find { it.name == name } } ?: Stop(name, name)
 
     // Calculé à la demande, jamais écrit dans le fichier
     @delegate:Transient
@@ -48,6 +54,9 @@ data class Settings(
     companion object {
         const val VERSION = 2
         const val MAX_STATIONS = 60
+
+        /** Stations autour d'un même home */
+        const val MAX_POTS = 60
         const val MAX_BOOST = 1000f
 
         /** Durées d'eau proposées, en minutes : de 5h à 12h */
@@ -70,9 +79,6 @@ data class CropSettings(
     val boost: Float = 29f,
     val waterMinutes: Int = 720,
 )
-
-/** Une station de croissance, atteinte avec /home [name]. */
-data class Station(val name: String = "", val enabled: Boolean = true)
 
 /** Homes des coffres. Un nom vide désactive la fonction correspondante. */
 data class Homes(

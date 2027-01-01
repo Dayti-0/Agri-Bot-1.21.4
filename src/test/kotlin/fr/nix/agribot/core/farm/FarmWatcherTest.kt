@@ -1,11 +1,15 @@
 package fr.nix.agribot.core.farm
 
+import fr.nix.agribot.core.config.Pot
+import fr.nix.agribot.core.config.Station
 import fr.nix.agribot.core.game.Click
 import fr.nix.agribot.core.game.Items
+import fr.nix.agribot.core.game.Spot
 import fr.nix.agribot.core.game.slotOf
 import fr.nix.agribot.core.plant.Plants
 import fr.nix.agribot.core.simulation.FakeServer
 import fr.nix.agribot.core.simulation.Farm
+import fr.nix.agribot.core.walk.potCenter
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -28,15 +32,20 @@ class FarmWatcherTest {
         farm.tick(5)
     }
 
-    /** Tape /home comme le joueur : la commande passe aussi par le mod */
     private fun goTo(name: String) {
-        farm.core.onCommand("home $name")
         server.command("home $name")
         farm.tick(30)
     }
 
+    /** Les yeux changent de hauteur quand le joueur s'accroupit ou se relève : il remet le viseur sur le pot */
+    private fun aimAtPot() {
+        server.places[server.placeName]?.target?.let(server::lookAt)
+        farm.tick()
+    }
+
     private fun openStation() {
         server.select(8)
+        aimAtPot()
         server.useItem()
         farm.tick(10)
     }
@@ -53,6 +62,7 @@ class FarmWatcherTest {
         server.select(0)
         server.sneak(true)
         farm.tick(2)
+        aimAtPot()
         server.useItem()
         farm.tick(3)
         server.sneak(false)
@@ -61,6 +71,7 @@ class FarmWatcherTest {
 
     private fun water() {
         server.select(1)
+        aimAtPot()
         repeat(12) {
             server.useItem()
             farm.tick(6)
@@ -68,6 +79,23 @@ class FarmWatcherTest {
     }
 
     private fun record(name: String) = farm.core.ledger.station(name)
+
+    /** Les gestes d'un joueur sur un pot du U, à portée de l'endroit où il se trouve */
+    private fun aimAt(pot: Spot) {
+        server.lookAt(pot.potCenter)
+        farm.tick()
+    }
+
+    private fun plantIn(pot: Spot) {
+        server.select(0)
+        server.sneak(true)
+        farm.tick(2)
+        aimAt(pot)
+        server.useItem()
+        farm.tick(3)
+        server.sneak(false)
+        farm.tick(10)
+    }
 
     @Test
     fun `suit une recolte, une plantation et un arrosage faits a la main`() {
@@ -123,6 +151,7 @@ class FarmWatcherTest {
 
     @Test
     fun `reconnait la station au message du serveur, meme sans avoir vu la commande`() {
+        server.onCommand = {}
         server.command("home st2")
         farm.tick(30)
         assertEquals("st2", farm.core.watcher.station)
@@ -131,8 +160,7 @@ class FarmWatcherTest {
     @Test
     fun `reconnait la station meme si le serveur ne dit rien de son nom`() {
         server.confirmsTeleports = false
-        farm.core.onCommand("home ST2")
-        server.command("home st2")
+        server.command("home ST2")
         farm.tick(20)
         server.message("Téléportation effectuée, vous avez été téléporté")
         farm.tick(10)
@@ -157,6 +185,40 @@ class FarmWatcherTest {
         plant()
         assertEquals(2, farm.core.stats.stats.total.planted)
         assertEquals(1, farm.core.stats.stats.total.harvested)
+    }
+
+    @Test
+    fun `autour d'un seul home, reconnait la station au pot clique`() {
+        val pots = Farm.HORSESHOE
+        pots.forEach { server.addPot(it) }
+        server.addPlace("ferme", Farm.HORSESHOE_HOME.copy(x = 201.5, z = 4.5))
+        farm.configure { it.copy(stations = it.stations + Station("ferme", pots = pots.map { pot -> Pot(pot) })) }
+        goTo("ferme")
+        assertNull(farm.core.watcher.station)
+
+        plantIn(pots[1])
+        assertEquals("ferme 2", farm.core.watcher.station)
+        plantIn(pots[2])
+        assertEquals(listOf(false, true, true, false), (1..4).map { record("ferme $it").isPlanted }, farm.report())
+
+        // Le seau, debout, sur le même pot
+        server.select(1)
+        aimAt(pots[2])
+        repeat(9) {
+            server.useItem()
+            farm.tick(6)
+        }
+        assertEquals(listOf(false, true), listOf(2, 3).map { record("ferme $it").wateredAt > 0 }, farm.report())
+
+        // Une décoration n'est pas une station
+        val flower = Spot(202, 64, 4)
+        server.world.fillPot(flower, "poppy")
+        server.select(8)
+        aimAt(flower)
+        server.useItem()
+        farm.tick(5)
+        assertNull(farm.core.watcher.station)
+        assertEquals(2, farm.core.stats.stats.total.planted)
     }
 
     @Test

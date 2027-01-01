@@ -113,7 +113,7 @@ class Planner(private val zone: ZoneId) {
         val WATER_MARGIN: Duration = Duration.ofMinutes(5)
 
         /** Une visite sans arrosage dure au moins ce temps : la dernière station peut avoir été semée bien après la première */
-        val FASTEST_VISIT: Duration = Duration.ofSeconds(6)
+        val FASTEST_VISIT: Duration = Duration.ofSeconds(4)
 
         /** Une visite avec arrosage dure rarement plus : les dernières stations sont atteintes d'autant plus tard */
         val SLOWEST_VISIT: Duration = Duration.ofSeconds(45)
