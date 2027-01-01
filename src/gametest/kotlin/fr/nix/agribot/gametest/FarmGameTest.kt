@@ -51,7 +51,8 @@ class FarmGameTest {
                 bindKey(it, "toggle", TOGGLE_KEY)
                 bindKey(it, "pause", PAUSE_KEY)
             }
-            context.scenario("cycle-complet") { context.wholeCycle(server) }
+            context.scenario("cycle-complet") { withLoginServer(server) { context.wholeCycle(server) } }
+            context.scenario("demarrage-en-jeu") { withLoginServer(server) { context.startsWhilePlaying(server) } }
             context.scenario("captcha") { context.captchaIsForThePlayer(server) }
             context.scenario("coupure") { context.kickedInTheMiddle(server) }
             context.scenario("renvoi-au-hub") { context.sentToTheHub(server) }
@@ -73,6 +74,16 @@ class FarmGameTest {
     )
 
     private fun TestDedicatedServerContext.act(action: (MinecraftServer) -> Unit) = runOnServer<RuntimeException> { action(it) }
+
+    /** Comme sur SurvivalWorld, le joueur s'identifie sur un serveur à part, qui l'envoie ensuite au hub */
+    private fun withLoginServer(server: TestDedicatedServerContext, actions: () -> Unit) {
+        server.act { farm.hasLoginServer = true }
+        try {
+            actions()
+        } finally {
+            server.act { farm.hasLoginServer = false }
+        }
+    }
 
     private fun ClientGameTestContext.waitForEndOfSession() = waitFor({ isWaitingForGrowth() && it.world == null }, SESSION_TICKS)
 
@@ -99,8 +110,7 @@ class FarmGameTest {
     /** De la connexion à la déconnexion, en passant par le hub, les coffres et chaque station */
     private fun ClientGameTestContext.wholeCycle(server: TestDedicatedServerContext) {
         startBot()
-        waitFor({ core.game.link == Link.ONLINE }, 600)
-        waitTicks(20)
+        waitFor({ core.bot.task?.key == "agribot.task.leave_hub" }, 1200)
         photograph("bot-hub")
         waitForTask("agribot.task.water", "station2")
         photograph("bot-travail")
@@ -133,10 +143,11 @@ class FarmGameTest {
 
     /**
      * Un passage sur des stations prêtes, avec un imprévu : chacune doit être récoltée, semée et arrosée, une seule fois.
+     * @param logins Mots de passe que le serveur doit recevoir : un par connexion
      * @param byHand Ce que le joueur fait lui-même avant de démarrer le bot
      */
     private fun ClientGameTestContext.sessionWith(
-        server: TestDedicatedServerContext, names: List<String> = this@FarmGameTest.names, byHand: () -> Unit = {}, trouble: () -> Unit = {},
+        server: TestDedicatedServerContext, names: List<String> = this@FarmGameTest.names, logins: Int = 1, byHand: () -> Unit = {}, trouble: () -> Unit = {},
     ) {
         var before = emptyList<Pair<Int, Int>>()
         fun stations() = names.map(farm.stations::getValue)
@@ -154,9 +165,17 @@ class FarmGameTest {
         server.act {
             checkEquals(before.map { (harvests, plantings) -> harvests + 1 to plantings + 1 }, work(), "récoltes et semis")
             checkEquals(names.map { FarmServer.BUCKETS_TO_FILL }, stations().map { it.water }, "eau")
+            checkEquals(logins, farm.commands.count { it.startsWith("login") }, "identifications")
         }
         onClient { checkNothingHeld(it) }
     }
+
+    /** Le joueur est déjà à la ferme quand il démarre le bot, qui n'a pas à renvoyer le mot de passe */
+    private fun ClientGameTestContext.startsWhilePlaying(server: TestDedicatedServerContext) = sessionWith(server, byHand = {
+        onClient { core.game.connect("localhost") }
+        waitFor({ core.game.link == Link.ONLINE }, 600)
+        reachTheFarm(server)
+    })
 
     /** Un captcha est pour le joueur : le bot l'appelle et ne touche à rien, puis se met au travail */
     private fun ClientGameTestContext.captchaIsForThePlayer(server: TestDedicatedServerContext) = sessionWith(server) {
@@ -175,7 +194,7 @@ class FarmGameTest {
     }
 
     /** Le serveur coupe la connexion en plein travail : le bot revient et finit, sans rien refaire */
-    private fun ClientGameTestContext.kickedInTheMiddle(server: TestDedicatedServerContext) = sessionWith(server) {
+    private fun ClientGameTestContext.kickedInTheMiddle(server: TestDedicatedServerContext) = sessionWith(server, logins = 2) {
         waitFor({ core.bot.session?.done == 1 }, SESSION_TICKS)
         waitTicks(5)
         // En couleurs et sur plusieurs lignes, comme sur un vrai réseau de serveurs
@@ -193,7 +212,6 @@ class FarmGameTest {
             server.act { farm.sendToHub() }
         }
         onClient { check(core.journal.entries.any { it.text.key == "agribot.log.sent_away" }) { "le retour au hub n'a pas été vu" } }
-        server.act { checkEquals(2, farm.commands.count { it.startsWith("login") }, "identifications") }
     }
 
     /** Fenêtre en arrière-plan : le jeu ouvre son menu de pause dès qu'il le peut, et le bot travaille quand même */
@@ -334,26 +352,32 @@ class FarmGameTest {
     private fun ClientGameTestContext.waitForTask(key: String, station: String) =
         waitFor({ core.bot.task?.key == key && core.bot.task?.args?.first() == station }, SESSION_TICKS)
 
-    /** Le joueur se connecte et passe du hub à la ferme, agit sans le bot, puis s'en va */
+    /** Le joueur se connecte et rejoint la ferme, agit sans le bot, puis s'en va */
     private fun ClientGameTestContext.playing(server: TestDedicatedServerContext, actions: () -> Unit) {
-        val game = core.game
-        server.act { farm.give(ItemStack(Items.WHEAT_SEEDS, 8), ItemStack(Items.BUCKET, 8)) }
         server.connect().use { connection ->
             connection.clientWorld.waitForChunksDownload()
-            waitTicks(20)
-            onClient { game.command("login $PASSWORD") }
-            waitTicks(20)
-            onClient { game.select(4) }
-            waitTicks(5)
-            onClient { game.useItem() }
-            waitFor({ game.menu != null }, 100)
-            onClient { game.click(13, Click.LEFT) }
-            waitFor({ game.link == Link.LOADING }, 100)
-            waitFor({ game.link == Link.ONLINE && game.inventory[SEEDS]?.id == "wheat_seeds" }, 400)
+            reachTheFarm(server)
             actions()
         }
         waitForDeparture(server)
         server.act { farm.commands.clear() }
+    }
+
+    /** Le joueur, qui vient de se connecter, s'identifie puis passe du hub à la ferme */
+    private fun ClientGameTestContext.reachTheFarm(server: TestDedicatedServerContext) {
+        val game = core.game
+        server.act { farm.give(ItemStack(Items.WHEAT_SEEDS, 8), ItemStack(Items.BUCKET, 8)) }
+        waitTicks(20)
+        onClient { game.command("login $PASSWORD") }
+        waitFor({ game.link == Link.ONLINE && game.inventory[COMPASS]?.id == "compass" }, 400)
+        waitTicks(20)
+        onClient { game.select(COMPASS) }
+        waitTicks(5)
+        onClient { game.useItem() }
+        waitFor({ game.menu != null }, 100)
+        onClient { game.click(13, Click.LEFT) }
+        waitFor({ game.link == Link.LOADING }, 100)
+        waitFor({ game.link == Link.ONLINE && game.inventory[SEEDS]?.id == "wheat_seeds" }, 400)
     }
 
     /** Récolte, semis et arrosage, avec les gestes du joueur */
@@ -415,8 +439,9 @@ class FarmGameTest {
         const val TOGGLE_KEY = GLFW.GLFW_KEY_H
         const val PAUSE_KEY = GLFW.GLFW_KEY_K
 
-        // Cases de la barre d'objets du joueur qui travaille à la main
+        // Cases de la barre d'objets du joueur qui travaille à la main, et de la boussole que donne le hub
         const val SEEDS = 0
         const val BUCKETS = 1
+        const val COMPASS = 4
     }
 }

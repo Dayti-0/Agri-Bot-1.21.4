@@ -72,9 +72,15 @@ class FarmServer(private val texts: ServerTexts = ServerTexts()) {
     val commands = mutableListOf<String>()
 
     private lateinit var server: MinecraftServer
-    private var isAtFarm = false
+    private var place = Place.HUB
     private var isLoggedIn = false
     private var isChangingServer = false
+
+    /** Serveurs du réseau, dans l'ordre où le joueur y passe */
+    private enum class Place { LOGIN_SERVER, HUB, FARM }
+
+    /** Commencer par un serveur réservé à l'identification, comme SurvivalWorld. Sinon, elle se fait au hub. */
+    var hasLoginServer = false
 
     /** Donner au joueur qui s'identifie une carte à recopier. Repasser à false quand il l'a fait. */
     var asksCaptcha = false
@@ -195,23 +201,22 @@ class FarmServer(private val texts: ServerTexts = ServerTexts()) {
     }
 
     private fun arrive(player: ServerPlayerEntity) {
+        if (!isChangingServer) place = if (hasLoginServer) Place.LOGIN_SERVER else Place.HUB
         isChangingServer = false
         player.inventory.clear()
-        if (isAtFarm) {
-            farmInventory.forEachIndexed { slot, stack -> player.inventory.setStack(slot, stack.copy()) }
-            stand(player, FARM_SPAWN)
-        } else {
-            player.inventory.setStack(4, ItemStack(Items.COMPASS))
-            stand(player, HUB_SPAWN)
-            tell(player, "Bienvenue ! Connecte-toi avec /login")
+        when (place) {
+            Place.LOGIN_SERVER -> Unit
+            Place.HUB -> player.inventory.setStack(4, ItemStack(Items.COMPASS))
+            Place.FARM -> farmInventory.forEachIndexed { slot, stack -> player.inventory.setStack(slot, stack.copy()) }
         }
+        stand(player, if (place == Place.FARM) FARM_SPAWN else HUB_SPAWN)
+        tell(player, if (isLoggedIn) "Bienvenue !" else "Bienvenue ! Connecte-toi avec /login")
     }
 
     private fun leave(player: ServerPlayerEntity) {
         statistics = player.statHandler
         if (isChangingServer) return
-        if (isAtFarm) keepInventory(player)
-        isAtFarm = false
+        if (place == Place.FARM) keepInventory(player)
         isLoggedIn = false
     }
 
@@ -223,17 +228,19 @@ class FarmServer(private val texts: ServerTexts = ServerTexts()) {
         isLoggedIn = password == PASSWORD
         tell(player, if (isLoggedIn) "Connexion réussie" else "Mauvais mot de passe")
         if (asksCaptcha) player.inventory.setStack(0, ItemStack(Items.FILLED_MAP))
+        // Assez lent pour que le bot ait à attendre
+        if (isLoggedIn && place == Place.LOGIN_SERVER) later(80) { if (!player.isDisconnected) changeServer(player, Place.HUB) }
     }
 
     /** Renvoie le joueur au hub, comme quand le serveur de jeu redémarre */
-    fun sendToHub() = changeServer(player!!, toFarm = false)
+    fun sendToHub() = changeServer(player!!, Place.HUB)
 
     /** Comme un proxy : le client garde sa connexion, mais son monde disparaît le temps du passage */
-    private fun changeServer(player: ServerPlayerEntity, toFarm: Boolean) {
+    private fun changeServer(player: ServerPlayerEntity, destination: Place) {
         player.closeHandledScreen()
-        if (isAtFarm) keepInventory(player)
+        if (place == Place.FARM) keepInventory(player)
         isChangingServer = true
-        isAtFarm = toFarm
+        place = destination
         player.networkHandler.reconfigure()
         later(40) {
             server.networkIo!!.connections.map { it.packetListener }.filterIsInstance<ServerConfigurationNetworkHandler>().forEach { it.sendConfigurations() }
@@ -244,7 +251,7 @@ class FarmServer(private val texts: ServerTexts = ServerTexts()) {
 
     private fun goHome(player: ServerPlayerEntity, name: String) {
         val home = homes[name]
-        if (!isAtFarm || home == null) return tell(player, "Le home $name n'existe pas")
+        if (place != Place.FARM || home == null) return tell(player, "Le home $name n'existe pas")
         later(20) {
             if (player.isDisconnected) return@later
             player.closeHandledScreen()
@@ -265,7 +272,7 @@ class FarmServer(private val texts: ServerTexts = ServerTexts()) {
 
     private fun fillBuckets(player: ServerPlayerEntity) {
         val held = player.mainHandStack
-        if (!isAtFarm || !held.isOf(Items.BUCKET)) return tell(player, "Aucun seau à remplir")
+        if (place != Place.FARM || !held.isOf(Items.BUCKET)) return tell(player, "Aucun seau à remplir")
         // Sur ce serveur, les seaux pleins s'empilent aussi
         player.setStackInHand(Hand.MAIN_HAND, ItemStack(Items.WATER_BUCKET, held.count).apply { set(DataComponentTypes.MAX_STACK_SIZE, 16) })
     }
@@ -323,7 +330,7 @@ class FarmServer(private val texts: ServerTexts = ServerTexts()) {
     private fun useItem(player: ServerPlayerEntity, hand: Hand): ActionResult {
         val held = player.getStackInHand(hand)
         when {
-            held.isOf(Items.COMPASS) -> if (isLoggedIn && !isAtFarm) openMenu(player, "Serveurs", Items.NETHERITE_AXE) { later(5) { changeServer(player, toFarm = true) } }
+            held.isOf(Items.COMPASS) -> if (isLoggedIn && place == Place.HUB) openMenu(player, "Serveurs", Items.NETHERITE_AXE) { later(5) { changeServer(player, Place.FARM) } }
             // Personne ne verse d'eau dans ce monde
             held.isOf(Items.WATER_BUCKET) || held.isOf(Items.BUCKET) -> player.currentScreenHandler.syncState()
             else -> return ActionResult.PASS
