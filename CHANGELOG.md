@@ -1,5 +1,12 @@
 # Nouveautés
 
+## 2.1.1
+
+### Corrigé
+
+- Le bot renvoyait `/login` et le mot de passe alors que vous étiez déjà identifié : quand vous le démarriez en pleine partie, quand il prenait la main pendant que vous jouiez, et après un renvoi au hub. Il ne l'envoie plus qu'en se connectant, ou si le serveur le redemande. Le journal dit ce qu'il a fait.
+- Quand le serveur d'identification mettait deux secondes ou plus à envoyer le joueur au hub, le bot s'y croyait déjà à la ferme, puis recommençait son arrivée. Il attend maintenant le passage au hub.
+
 ## 2.1.0
 
 ### Nouveau

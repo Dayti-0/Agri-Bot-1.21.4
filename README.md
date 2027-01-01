@@ -71,6 +71,7 @@ Le bot s'y téléporte et cherche les pots de fleurs jusqu'à 24 blocs autour de
 - Il arrose seulement si l'eau ne tient pas jusqu'à la récolte, et revient arroser entre deux récoltes s'il le faut.
 - Il évite le redémarrage quotidien du serveur, et garde un seul seau sur lui le matin si vous le voulez.
 - Il tient compte de ce que vous faites à la main : il ne refait pas une station que vous venez de récolter et de semer.
+- Si vous jouez déjà sur le serveur, il continue avec votre connexion, sans renvoyer `/login`.
 
 ### Quand quelque chose se passe mal
 
@@ -109,7 +110,7 @@ Tout est dans `config/agribot/` :
 | `stats.json` | Statistiques |
 | `journal.log` | Ce que le mod a fait |
 
-Le mot de passe n'est envoyé qu'au serveur configuré. Il est retiré des journaux et des rapports. La clé API peut aussi venir de la variable d'environnement `MISTRAL_API_KEY`.
+Le mot de passe n'est envoyé qu'au serveur configuré, une fois par connexion, sauf si le serveur le redemande. Il est retiré des journaux et des rapports. La clé API peut aussi venir de la variable d'environnement `MISTRAL_API_KEY`.
 
 Un fichier modifié à la main peut contenir une erreur : seule la valeur impossible est remplacée. Un fichier illisible est gardé sous le nom `.corrompu`, et la dernière sauvegarde le remplace.
 

@@ -18,7 +18,7 @@ Le cœur voit le jeu à travers une seule interface, [`Game`](../src/main/kotlin
 | `farm` | Ce que le mod sait de chaque station, et quand revenir |
 | `chat` | Lecture du chat et réponses automatiques |
 | `config` | Réglages, leur vérification, reprise de la version 1 |
-| `server` | Sens des messages du serveur et des déconnexions |
+| `server` | Sens des messages du serveur et des déconnexions, identification du joueur |
 | `plant`, `stats` | Plantes, prix, statistiques |
 | `journal`, `storage` | Journal, rapport de diagnostic, fichiers |
 | `game` | La frontière avec Minecraft |
@@ -32,6 +32,8 @@ Le bot s'écrit comme une suite d'instructions : « téléporte-toi, ouvre le me
 Pendant chaque attente, [`Controls`](../src/main/kotlin/fr/nix/agribot/core/bot/Controls.kt) surveille ce qui se passe autour et lève une `Interruption` : déconnexion, renvoi au hub, event, pause. Les gestes du bot n'ont donc pas à s'en occuper.
 
 SurvivalWorld est un réseau : le client passe d'un serveur à l'autre sans se déconnecter, et son inventaire arrive un peu après lui. `Game.arrivals` compte ces arrivées. En changer pendant une téléportation est normal ; à un autre moment, le joueur a été renvoyé. Le bot ne juge jamais ce qui manque dans l'inventaire juste après une arrivée.
+
+Un réseau identifie le joueur une seule fois, à son arrivée, souvent sur un serveur réservé à cela. Le bot envoie donc `/login` quand il ouvre lui-même la connexion. Si elle était déjà ouverte, [`Identification`](../src/main/kotlin/fr/nix/agribot/core/server/Identification.kt) dit s'il reste à le faire : le serveur le demande dans le chat, ou le joueur est encore sur le premier serveur (`Game.isTransferred`) et n'a pas tapé son mot de passe.
 
 Tout ce qui peut mal tourner remonte à `FarmBot.live()`, qui choisit la suite :
 
@@ -105,7 +107,7 @@ Le test des terrains (`RoughGroundTest`) construit au hasard des fermes en U ple
 
 Le joueur simulé marche, glisse, saute et tombe comme dans le jeu (`FakeBody`), au milieu des blocs que chaque test pose (`FakeWorld`).
 
-Le serveur local (`FarmServer`) imite l'identification, le captcha, le hub et son menu, le passage d'un serveur à l'autre, les homes, les coffres et les stations, qui sont de vrais pots de fleurs. `Horseshoe` y construit une ferme en U. Il ne remplace pas un essai sur le vrai serveur : si celui-ci change ses menus ou ses messages, seul un essai le montrera.
+Le serveur local (`FarmServer`) imite l'identification, au hub ou sur un serveur à part, le captcha, le hub et son menu, le passage d'un serveur à l'autre, les homes, les coffres et les stations, qui sont de vrais pots de fleurs. `Horseshoe` y construit une ferme en U. Il ne remplace pas un essai sur le vrai serveur : si celui-ci change ses menus ou ses messages, seul un essai le montrera.
 
 Les captures d'écran des tests sont dans `build/run/*/screenshots`, et dans les fichiers de chaque « Build » sur GitHub.
 
