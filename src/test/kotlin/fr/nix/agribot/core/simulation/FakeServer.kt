@@ -108,6 +108,9 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
 
     /** Ticks avant de passer au hub depuis un serveur réservé à l'identification, null s'il n'y en a pas */
     var loginServer: Int? = null
+
+    /** Le serveur écrit au joueur de s'identifier, et le répète. Sinon, il l'affiche là où le mod ne lit pas. */
+    var asksLogin = true
     var confirmsTeleports = true
     var teleportWarmup = 10
     var refusesConnection: String? = null
@@ -149,9 +152,14 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
     val said = mutableListOf<String>()
     val visits = mutableListOf<String>()
     var connections = 0
+
+    /** Mots de passe reçus d'un joueur déjà identifié */
+    var uselessLogins = 0
+        private set
     var jumps = 0
     var keysHeld = mutableSetOf<String>()
     var onMessage: (String) -> Unit = {}
+    var onCommand: (String) -> Unit = {}
     var onUse: (Spot) -> Unit = {}
 
     // ------------------------------------------------------------ vérité du serveur
@@ -159,6 +167,7 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
 
     private var zoneOfPlayer = Zone.NONE
     private var isLoggedIn = false
+    private var ticksUnknown = 0
     private val farmInventory = arrayOfNulls<Item>(InventorySlots.SIZE)
     private var serverInventory = arrayOfNulls<Item>(InventorySlots.SIZE)
     private var serverCursor: Item? = null
@@ -180,6 +189,8 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
     override var link = Link.OFFLINE
         private set
     override var arrivals = 0
+        private set
+    override var isTransferred = false
         private set
     override var serverAddress: String? = null
         private set
@@ -227,6 +238,7 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
 
     private val network = mutableListOf<Delivery>()
     private var connectionId = 0
+    private var lastConnection = 0
 
     private fun later(ticks: Int, action: () -> Unit) {
         network.add(Delivery(ticks, connectionId, action))
@@ -241,6 +253,8 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
         network.removeAll(due)
         due.filter { it.connection == connectionId }.forEach { it.action() }
         if (link != Link.OFFLINE && isDown()) kick("Le serveur redémarre")
+        // Comme le plugin AuthMe : deux secondes après l'arrivée, puis toutes les cinq secondes
+        if (asksLogin && link == Link.ONLINE && !isLoggedIn && ticksUnknown++ % 100 == 40) message(LOGIN_REQUEST)
         if (loadingTicks > 0) loadingTicks--
         aim = eyes?.let { it to look }
         if (isInWorld) moveBody()
@@ -337,9 +351,15 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
         sync()
     }
 
-    fun sendToHub() {
+    /** @param remembers Le hub reconnaît le joueur. Sinon, il doit s'identifier à nouveau. */
+    fun sendToHub(remembers: Boolean = true) = sendAway(Zone.HUB, remembers)
+
+    /** Retour au point de départ : le serveur réservé à l'identification */
+    fun sendToLoginServer() = sendAway(Zone.LOGIN, remembers = false)
+
+    private fun sendAway(zone: Zone, remembers: Boolean) {
         serverInventory.copyInto(farmInventory)
-        transferTo(Zone.HUB)
+        transferTo(zone) { isLoggedIn = remembers }
     }
 
     /** Un event emmène le joueur ailleurs */
@@ -356,12 +376,13 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
         sync()
     }
 
-    /** Le joueur rejoint lui-même un serveur, déjà identifié et sorti du hub */
+    /** Le joueur rejoint lui-même un serveur, et sort du hub. Le serveur l'a reconnu sans lui demander son mot de passe. */
     fun joinByHand(address: String) {
         connectionId++
         link = Link.ONLINE
         serverAddress = address
         isLoggedIn = true
+        if (hasHub) enter(Zone.HUB)
         enter(Zone.FARM)
         clientInventory.fill(null)
         serverInventory.copyInto(clientInventory)
@@ -417,6 +438,9 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
 
     private fun enter(zone: Zone) {
         arrivals++
+        isTransferred = lastConnection == connectionId
+        lastConnection = connectionId
+        ticksUnknown = 0
         zoneOfPlayer = zone
         serverMenu = null
         serverCursor = null
@@ -450,6 +474,7 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
     override fun command(command: String) {
         if (link != Link.ONLINE) return
         commands.add(command)
+        onCommand(command)
         toServer { run(command) }
     }
 
@@ -457,12 +482,13 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
         val name = command.substringBefore(' ')
         val argument = command.substringAfter(' ', "")
         if (name == "login") {
+            if (isLoggedIn) uselessLogins++
             isLoggedIn = argument == password
             message(if (isLoggedIn) "Connexion réussie" else "Mauvais mot de passe")
             if (isLoggedIn && zoneOfPlayer == Zone.LOGIN) later(loginServer ?: 0) { transferTo(Zone.HUB) }
             return
         }
-        if (!isLoggedIn || captcha) return message("Connecte-toi avec /login")
+        if (!isLoggedIn || captcha) return message(LOGIN_REQUEST)
         if (zoneOfPlayer != Zone.FARM) return message("Commande inconnue")
         when (name) {
             "home" -> goHome(argument)
@@ -471,8 +497,8 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
         }
     }
 
-    private fun goHome(name: String) {
-        val place = places[name] ?: return message("Le home $name n'existe pas")
+    private fun goHome(home: String) {
+        val (name, place) = places.entries.find { it.key.equals(home, ignoreCase = true) } ?: return message("Le home $home n'existe pas")
         later(teleportWarmup) {
             // Un serveur Bukkit ferme le menu du joueur qu'il téléporte, et le lui dit
             closeOnServer()
@@ -680,6 +706,7 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
 
     companion object {
         val SPAWN = Position(0.0, 64.0, 0.0)
+        const val LOGIN_REQUEST = "Connecte-toi avec /login"
 
         /** Distance à laquelle le joueur atteint un bloc */
         const val REACH = 4.5

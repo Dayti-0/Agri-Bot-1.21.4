@@ -120,6 +120,8 @@
 	"agribot.log.paused": "Mise en pause",
 	"agribot.log.resumed": "Reprise",
 	"agribot.log.connecting": "Connexion à %s",
+	"agribot.log.login": "/login envoyé",
+	"agribot.log.already_identified": "Joueur déjà identifié : /login n'est pas renvoyé",
 	"agribot.log.arrived": "Arrivée sur le serveur de jeu",
 	"agribot.log.session": "Passage commencé (%s). Stations à visiter : %s",
 	"agribot.log.session_done": "Passage terminé (%s). Récoltées : %s, semées : %s, arrosées : %s, sautées : %s",

@@ -23,6 +23,7 @@ import fr.nix.agribot.core.game.Game
 import fr.nix.agribot.core.game.Link
 import fr.nix.agribot.core.game.Spot
 import fr.nix.agribot.core.journal.Journal
+import fr.nix.agribot.core.server.Identification
 import fr.nix.agribot.core.server.ServerAddress
 import fr.nix.agribot.core.server.ServerSignals
 import fr.nix.agribot.core.stats.FarmStats
@@ -72,6 +73,7 @@ class AgriCore(
     val ledger = FarmLedger(memoryStore, clock)
     val planner = Planner(zone)
     val signals = ServerSignals { settings.serverTexts }
+    private val identification = Identification(game, clock)
 
     val autoReply = AutoReply(
         settings = { settings.autoReply },
@@ -86,7 +88,7 @@ class AgriCore(
     )
 
     val bot = FarmBot(
-        game, { settings }, { secrets }, signals, ledger, stats, planner, journal, notifier,
+        game, { settings }, { secrets }, signals, identification, ledger, stats, planner, journal, notifier,
         object : BotListener {
             override fun onConnecting() = autoReply.onConnecting()
             override fun onArrived() = autoReply.onArrived()
@@ -149,12 +151,19 @@ class AgriCore(
     fun onMessage(text: String, fromPlayer: Boolean) = guarded("message") {
         val line = ChatText.parse(text)
         // Un joueur qui écrit « téléportation » dans le chat ne doit pas arrêter le bot
-        if (!fromPlayer && (line == null || !game.isPlayerListed(line.author))) signals.onServerMessage(ChatText.withoutColors(text))
+        if (!fromPlayer && (line == null || !game.isPlayerListed(line.author))) {
+            val message = ChatText.withoutColors(text)
+            signals.onServerMessage(message)
+            identification.onServerMessage(message)
+        }
         if (line != null) autoReply.onMessage(line)
     }
 
     /** Commande envoyée par le joueur ou par le bot, sans le « / » */
-    fun onCommand(command: String) = guarded("command") { if (!bot.isActing) watcher.onCommand(command) }
+    fun onCommand(command: String) = guarded("command") {
+        identification.onCommand(command)
+        if (!bot.isActing) watcher.onCommand(command)
+    }
 
     /** Clic droit du joueur ou du bot sur un bloc */
     fun onUse(block: Spot) = guarded("use") { if (!bot.isActing) watcher.onUse(block) }

@@ -65,7 +65,7 @@ class EnduranceTest {
             history.add("$kind à ${farm.clock.instant().atZone(farm.zone).toLocalDateTime()} pendant ${farm.bot.task}")
             when (kind) {
                 0 -> server.kick("Timed out")
-                1 -> if (server.isAtFarm) server.sendToHub()
+                1 -> if (server.isAtFarm) server.sendToHub(remembers = random.nextInt(3) > 0)
                 2 -> if (server.isAtFarm) server.startEvent("Vous avez été téléporté à l'event !")
                 3 -> server.message("Steve souhaite se téléporter à vous. /tpaccept pour accepter")
                 4 -> server.message("Téléportation des joueurs vers l'arène dans 5 minutes")
@@ -128,6 +128,7 @@ class EnduranceTest {
         }
         farm.server.predictsWater = seed % 2 == 0
         farm.server.blocksDelay = seed % 4 * 20
+        farm.server.loginServer = (seed % 5 * 20).takeIf { seed % 3 == 0 }
         farm.bot.start()
 
         val trouble = Trouble(farm, Random(seed))
@@ -161,6 +162,7 @@ class EnduranceTest {
         assertTrue(farm.server.stations.all { it.plant != null }) { story() }
         assertTrue(farm.core.settings.activeStations.all { farm.core.ledger.station(it).isPlanted }) { story() }
         assertTrue("agribot.log.crash" !in farm.journalKeys()) { story() }
+        assertEquals(0, farm.server.uselessLogins, "mots de passe envoyés pour rien, ${story()}")
 
         val possible = DAYS * 24 * 60 / Plants.default.growthMinutes(farm.core.settings.crop.boost)
         val harvests = farm.server.stations.map { it.harvests }

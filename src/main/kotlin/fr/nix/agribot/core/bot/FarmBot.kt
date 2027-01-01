@@ -16,6 +16,7 @@ import fr.nix.agribot.core.game.Link
 import fr.nix.agribot.core.journal.Journal
 import fr.nix.agribot.core.msg
 import fr.nix.agribot.core.server.DisconnectCause
+import fr.nix.agribot.core.server.Identification
 import fr.nix.agribot.core.server.ServerSignals
 import fr.nix.agribot.core.stats.SessionSummary
 import fr.nix.agribot.core.stats.StatsBook
@@ -59,6 +60,7 @@ class FarmBot(
     private val settings: () -> Settings,
     private val secrets: () -> Secrets,
     signals: ServerSignals,
+    identification: Identification,
     private val ledger: FarmLedger,
     private val stats: StatsBook,
     private val planner: Planner,
@@ -75,7 +77,7 @@ class FarmBot(
     private val seeds = Seeds(controls, journal, ::report)
     private val stationWork = StationWork(controls, walker, buckets, seeds, ledger, stats, planner, journal, clock, zone, ::report)
     private val survey = Survey(controls, walker, journal, ::report)
-    private val joiner = ServerJoiner(controls, secrets, journal, ::report, ::onCaptcha)
+    private val joiner = ServerJoiner(controls, identification, secrets, journal, ::report, ::onCaptcha)
 
     var phase = Phase.STOPPED
         private set

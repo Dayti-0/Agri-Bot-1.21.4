@@ -32,6 +32,7 @@ import net.minecraft.entity.Entity
 import net.minecraft.entity.decoration.ArmorStandEntity
 import net.minecraft.entity.decoration.InteractionEntity
 import net.minecraft.item.ItemStack
+import net.minecraft.network.ClientConnection
 import net.minecraft.registry.Registries
 import net.minecraft.screen.GenericContainerScreenHandler
 import net.minecraft.screen.ScreenHandler
@@ -41,6 +42,7 @@ import net.minecraft.util.hit.BlockHitResult
 import net.minecraft.util.hit.EntityHitResult
 import net.minecraft.util.hit.HitResult
 import net.minecraft.util.math.MathHelper
+import java.lang.ref.WeakReference
 import kotlin.math.atan2
 import kotlin.math.hypot
 import net.minecraft.client.network.ServerAddress as MinecraftServerAddress
@@ -71,10 +73,17 @@ class MinecraftGame(private val client: MinecraftClient, private val isPanel: (S
 
     override var arrivals = 0
         private set
+    override var isTransferred = false
+        private set
+
+    /** Connexion de la dernière arrivée : un réseau la garde quand il fait passer le joueur d'un serveur à l'autre */
+    private var connection: WeakReference<ClientConnection>? = null
 
     /** À appeler à chaque arrivée sur un serveur */
-    fun onJoin() {
+    fun onJoin(connection: ClientConnection) {
         arrivals++
+        isTransferred = connection === this.connection?.get()
+        this.connection = WeakReference(connection)
     }
 
     override val serverAddress: String? get() = client.currentServerEntry?.address?.takeIf { client.world != null }

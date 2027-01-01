@@ -54,6 +54,9 @@ interface Game {
     /** Nombre d'arrivées sur un serveur : il augmente à chaque connexion et à chaque transfert vers un autre serveur */
     val arrivals: Int
 
+    /** Le joueur vient d'un autre serveur du même réseau : sa connexion n'a pas été coupée entre les deux */
+    val isTransferred: Boolean
+
     /** Adresse du serveur actuel, null en solo ou hors ligne */
     val serverAddress: String?
 

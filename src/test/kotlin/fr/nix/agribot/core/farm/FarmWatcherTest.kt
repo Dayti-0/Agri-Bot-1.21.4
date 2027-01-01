@@ -32,9 +32,7 @@ class FarmWatcherTest {
         farm.tick(5)
     }
 
-    /** Tape /home comme le joueur : la commande passe aussi par le mod */
     private fun goTo(name: String) {
-        farm.core.onCommand("home $name")
         server.command("home $name")
         farm.tick(30)
     }
@@ -153,6 +151,7 @@ class FarmWatcherTest {
 
     @Test
     fun `reconnait la station au message du serveur, meme sans avoir vu la commande`() {
+        server.onCommand = {}
         server.command("home st2")
         farm.tick(30)
         assertEquals("st2", farm.core.watcher.station)
@@ -161,8 +160,7 @@ class FarmWatcherTest {
     @Test
     fun `reconnait la station meme si le serveur ne dit rien de son nom`() {
         server.confirmsTeleports = false
-        farm.core.onCommand("home ST2")
-        server.command("home st2")
+        server.command("home ST2")
         farm.tick(20)
         server.message("Téléportation effectuée, vous avez été téléporté")
         farm.tick(10)

@@ -37,6 +37,7 @@ class Farm(
     private fun newCore() = AgriCore(folder, server, { kind, title, _, _ -> notices.add(kind to title) }, journal, clock, zone)
         .also { core ->
             server.onMessage = { core.onMessage(it, fromPlayer = false) }
+            server.onCommand = core::onCommand
             server.onUse = core::onUse
         }
 

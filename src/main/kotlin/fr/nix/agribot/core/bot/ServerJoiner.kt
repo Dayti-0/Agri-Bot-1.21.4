@@ -11,11 +11,13 @@ import fr.nix.agribot.core.game.countBuckets
 import fr.nix.agribot.core.game.slotOf
 import fr.nix.agribot.core.journal.Journal
 import fr.nix.agribot.core.msg
+import fr.nix.agribot.core.server.Identification
 import fr.nix.agribot.core.server.ServerAddress
 
 /** Arrivée sur le serveur de jeu : connexion, identification, puis passage par le menu du hub. */
 class ServerJoiner(
     private val controls: Controls,
+    private val identification: Identification,
     private val secrets: () -> Secrets,
     private val journal: Journal,
     private val report: (Msg) -> Unit,
@@ -30,9 +32,12 @@ class ServerJoiner(
     /** @throws Interruption.Disconnected si la connexion échoue */
     suspend fun join() {
         controls.watch = Watch.NOTHING
-        if (!isOnServer) connect()
+        val isNewConnection = !isOnServer
+        if (isNewConnection) connect()
         controls.watch = Watch.CONNECTION
-        login()
+        // Un serveur met un moment à demander le mot de passe au joueur qui arrive
+        if (!isNewConnection) settle()
+        identify(isNewConnection)
         waitForCaptcha()
         if (controls.hasCompass()) leaveHub()
         firstSteps()
@@ -58,12 +63,18 @@ class ServerJoiner(
         controls.wait(ARRIVAL_TICKS)
     }
 
-    private suspend fun login() {
+    /** Envoie le mot de passe, sauf si le joueur s'est déjà identifié avant que le bot prenne la main. */
+    private suspend fun identify(isNewConnection: Boolean) {
         // Ne jamais envoyer le mot de passe à un autre serveur
         if (!isOnServer) throw BotFailure(msg("agribot.error.wrong_server"))
         if (controls.settings.server.useLogin) {
+            if (!isNewConnection && !identification.isNeeded) return journal.info("agribot.log.already_identified")
             report(msg("agribot.task.login"))
+            journal.info("agribot.log.login")
+            val loginServer = game.arrivals
             game.command("login ${secrets().password}")
+            // Un réseau envoie ensuite le joueur au hub : ne pas prendre le serveur d'identification pour la ferme
+            controls.waitUntil(MAX_LOGIN_TICKS) { game.arrivals != loginServer || controls.hasCompass() || hasCaptcha() }
         }
         settle()
     }
@@ -147,6 +158,7 @@ class ServerJoiner(
         /** Le serveur ignore une commande envoyée dès l'apparition dans le monde */
         const val ARRIVAL_TICKS = 3 * TICKS_PER_SECOND
         const val LOGIN_TICKS = 2 * TICKS_PER_SECOND
+        const val MAX_LOGIN_TICKS = 10 * TICKS_PER_SECOND
 
         const val HUB_MENU_ATTEMPTS = 5
 
