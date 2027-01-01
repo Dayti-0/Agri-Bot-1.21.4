@@ -85,7 +85,10 @@ class FarmGameTest {
         }
     }
 
-    private fun ClientGameTestContext.waitForEndOfSession() = waitFor({ isWaitingForGrowth() && it.world == null }, SESSION_TICKS)
+    private fun ClientGameTestContext.waitForEndOfSession() {
+        waitFor({ !core.bot.isRunning || isWaitingForGrowth() && it.world == null }, SESSION_TICKS)
+        onClient { check(core.bot.isRunning) { "le bot s'est arrêté : ${core.bot.stopReason}" } }
+    }
 
     private fun isWaitingForGrowth() = core.bot.session == null && core.bot.plan?.reason == WaitReason.GROWTH
 
@@ -174,7 +177,7 @@ class FarmGameTest {
     private fun ClientGameTestContext.startsWhilePlaying(server: TestDedicatedServerContext) = sessionWith(server, byHand = {
         onClient { core.game.connect("localhost") }
         waitFor({ core.game.link == Link.ONLINE }, 600)
-        reachTheFarm(server)
+        reachTheFarm()
     })
 
     /** Un captcha est pour le joueur : le bot l'appelle et ne touche à rien, puis se met au travail */
@@ -354,9 +357,10 @@ class FarmGameTest {
 
     /** Le joueur se connecte et rejoint la ferme, agit sans le bot, puis s'en va */
     private fun ClientGameTestContext.playing(server: TestDedicatedServerContext, actions: () -> Unit) {
+        server.act { farm.give(ItemStack(Items.WHEAT_SEEDS, 8), ItemStack(Items.BUCKET, 8)) }
         server.connect().use { connection ->
             connection.clientWorld.waitForChunksDownload()
-            reachTheFarm(server)
+            reachTheFarm()
             actions()
         }
         waitForDeparture(server)
@@ -364,9 +368,8 @@ class FarmGameTest {
     }
 
     /** Le joueur, qui vient de se connecter, s'identifie puis passe du hub à la ferme */
-    private fun ClientGameTestContext.reachTheFarm(server: TestDedicatedServerContext) {
+    private fun ClientGameTestContext.reachTheFarm() {
         val game = core.game
-        server.act { farm.give(ItemStack(Items.WHEAT_SEEDS, 8), ItemStack(Items.BUCKET, 8)) }
         waitTicks(20)
         onClient { game.command("login $PASSWORD") }
         waitFor({ game.link == Link.ONLINE && game.inventory[COMPASS]?.id == "compass" }, 400)
@@ -377,7 +380,7 @@ class FarmGameTest {
         waitFor({ game.menu != null }, 100)
         onClient { game.click(13, Click.LEFT) }
         waitFor({ game.link == Link.LOADING }, 100)
-        waitFor({ game.link == Link.ONLINE && game.inventory[SEEDS]?.id == "wheat_seeds" }, 400)
+        waitFor({ game.link == Link.ONLINE && game.inventory.any { it?.id == "wheat_seeds" } }, 400)
     }
 
     /** Récolte, semis et arrosage, avec les gestes du joueur */
