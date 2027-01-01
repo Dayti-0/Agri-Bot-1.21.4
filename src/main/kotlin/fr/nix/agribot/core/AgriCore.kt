@@ -2,6 +2,7 @@ package fr.nix.agribot.core
 
 import fr.nix.agribot.core.bot.BotListener
 import fr.nix.agribot.core.bot.FarmBot
+import fr.nix.agribot.core.bot.Neighbourhood
 import fr.nix.agribot.core.chat.AutoReply
 import fr.nix.agribot.core.chat.ChatText
 import fr.nix.agribot.core.chat.MistralAi
@@ -11,6 +12,8 @@ import fr.nix.agribot.core.config.Problem
 import fr.nix.agribot.core.config.Secrets
 import fr.nix.agribot.core.config.Settings
 import fr.nix.agribot.core.config.findProblems
+import fr.nix.agribot.core.config.followStations
+import fr.nix.agribot.core.config.gathered
 import fr.nix.agribot.core.config.repaired
 import fr.nix.agribot.core.farm.FarmLedger
 import fr.nix.agribot.core.farm.FarmMemory
@@ -18,6 +21,7 @@ import fr.nix.agribot.core.farm.FarmWatcher
 import fr.nix.agribot.core.farm.Planner
 import fr.nix.agribot.core.game.Game
 import fr.nix.agribot.core.game.Link
+import fr.nix.agribot.core.game.Spot
 import fr.nix.agribot.core.journal.Journal
 import fr.nix.agribot.core.server.ServerAddress
 import fr.nix.agribot.core.server.ServerSignals
@@ -87,6 +91,7 @@ class AgriCore(
             override fun onConnecting() = autoReply.onConnecting()
             override fun onArrived() = autoReply.onArrived()
             override fun onLeft() = autoReply.reset()
+            override fun onStationsFound(found: Neighbourhood) = gather(found)
         },
         clock, zone,
     )
@@ -117,15 +122,24 @@ class AgriCore(
     }
 
     /** Applique et enregistre de nouveaux réglages. */
-    fun save(newSettings: Settings, newSecrets: Secrets = secrets) {
+    fun save(newSettings: Settings, newSecrets: Secrets = secrets) = save(newSettings, newSecrets, doubles = emptyMap())
+
+    private fun save(newSettings: Settings, newSecrets: Secrets, doubles: Map<String, Spot>) {
         val repairs = mutableListOf<String>()
         val valid = newSettings.repaired(repairs)
         repairs.forEach { journal.warn("agribot.log.setting_fixed", it) }
-        ledger.renameStations(settings.stations.map { it.name }, valid.stations.map { it.name })
+        ledger.renameStations(followStations(settings.stations, valid.stations, doubles))
         if (valid != settings) settingsStore.save(valid)
         if (newSecrets != secrets) secretsStore.save(newSecrets)
         settings = valid
         secrets = newSecrets
+    }
+
+    /** Enregistre les stations trouvées autour d'un home. Ce que le mod sait déjà d'elles les suit. */
+    private fun gather(found: Neighbourhood) {
+        save(settings.copy(stations = settings.stations.gathered(found.home, found.pots, found.doubles)), secrets, found.doubles)
+        val removed = found.doubles.keys.filter { !it.equals(found.home, ignoreCase = true) }
+        if (removed.isNotEmpty()) journal.info("agribot.log.homes_replaced", found.home, removed.joinToString())
     }
 
     /**
@@ -141,6 +155,9 @@ class AgriCore(
 
     /** Commande envoyée par le joueur ou par le bot, sans le « / » */
     fun onCommand(command: String) = guarded("command") { if (!bot.isActing) watcher.onCommand(command) }
+
+    /** Clic droit du joueur ou du bot sur un bloc */
+    fun onUse(block: Spot) = guarded("use") { if (!bot.isActing) watcher.onUse(block) }
 
     /** À appeler à chaque tick du jeu */
     fun tick() {

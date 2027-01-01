@@ -37,11 +37,12 @@ class FarmLedger(private val store: JsonStore<FarmMemory>, private val clock: Cl
         update { it.copy(running = running) }
     }
 
-    /** Suit une station renommée ou supprimée dans les réglages */
-    fun renameStations(before: List<String>, after: List<String>) = update { memory ->
-        val renamed = if (before.size == after.size) before.zip(after).filter { (old, new) -> old != new && old !in after && new !in before }.toMap() else emptyMap()
-        val stations = memory.stations.mapKeys { (name, _) -> renamed[name] ?: name }.filterKeys { it in after }
-        memory.copy(stations = stations)
+    /**
+     * Suit les stations renommées ou supprimées dans les réglages.
+     * @param names Nouveau nom de chaque station qui existe encore
+     */
+    fun renameStations(names: Map<String, String>) = update { memory ->
+        memory.copy(stations = memory.stations.filterKeys { it in names }.mapKeys { (name, _) -> names.getValue(name) })
     }
 
     /** Oublie tout ce qui est connu des stations */

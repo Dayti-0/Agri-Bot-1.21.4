@@ -38,11 +38,12 @@ enum class Phase {
     PAUSED,
 }
 
-/** Suit les arrivées et les départs du bot sur le serveur de jeu. */
+/** Suit les arrivées et les départs du bot sur le serveur de jeu, et ce qu'il y découvre. */
 interface BotListener {
     fun onConnecting() {}
     fun onArrived() {}
     fun onLeft() {}
+    fun onStationsFound(found: Neighbourhood) {}
 }
 
 /**
@@ -69,9 +70,11 @@ class FarmBot(
 ) {
     private val script = TickScript()
     private val controls = Controls(script, game, settings, signals)
+    private val walker = Walker(controls)
     private val buckets = Buckets(controls, journal, zone, ::report)
     private val seeds = Seeds(controls, journal, ::report)
-    private val stationWork = StationWork(controls, buckets, seeds, ledger, stats, planner, journal, clock, zone, ::report)
+    private val stationWork = StationWork(controls, walker, buckets, seeds, ledger, stats, planner, journal, clock, zone, ::report)
+    private val survey = Survey(controls, walker, journal, ::report)
     private val joiner = ServerJoiner(controls, secrets, journal, ::report, ::onCaptcha)
 
     var phase = Phase.STOPPED
@@ -223,6 +226,11 @@ class FarmBot(
                 seeds.fetch(home, settings().plant)
             }
             is ManualAction.VisitStation -> stationWork.harvest(action.station, first = true)
+            is ManualAction.FindStations -> {
+                val found = survey.around(action.home)
+                listener.onStationsFound(found)
+                notifier.notify(NoticeKind.SUCCESS, action.title, msg("agribot.notice.stations_found.text", found.pots.size), callPlayer = false)
+            }
         }
         null
     } catch (e: Interruption) {
@@ -438,6 +446,8 @@ class FarmBot(
      */
     private fun stationFailed(session: Session, station: String, cause: Msg) {
         controls.releaseHands()
+        // Quelle qu'en soit la raison, repartir du home a plus de chances de marcher
+        controls.forgetHome()
         stationFailures++
         val limit = settings().limits.stationFailures
         journal.warn("agribot.log.station_failed", station, stationFailures, limit, cause)
@@ -636,4 +646,7 @@ sealed class ManualAction(val title: Msg) {
     data object FillBuckets : ManualAction(msg("agribot.action.fill_buckets"))
     data object FetchSeeds : ManualAction(msg("agribot.action.fetch_seeds"))
     data class VisitStation(val station: String) : ManualAction(msg("agribot.action.visit_station", station))
+
+    /** Repérer les stations autour d'un home, pour les faire toutes à pied */
+    data class FindStations(val home: String) : ManualAction(msg("agribot.action.find_stations", home))
 }

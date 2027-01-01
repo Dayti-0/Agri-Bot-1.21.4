@@ -1,6 +1,8 @@
 package fr.nix.agribot.core.bot
 
 import fr.nix.agribot.core.config.Homes
+import fr.nix.agribot.core.config.Pot
+import fr.nix.agribot.core.config.Station
 import fr.nix.agribot.core.farm.WaitReason
 import fr.nix.agribot.core.plant.Plants
 import fr.nix.agribot.core.simulation.FakeServer
@@ -59,7 +61,7 @@ class EnduranceTest {
 
         fun strike() {
             val server = farm.server
-            val kind = random.nextInt(13)
+            val kind = random.nextInt(15)
             history.add("$kind à ${farm.clock.instant().atZone(farm.zone).toLocalDateTime()} pendant ${farm.bot.task}")
             when (kind) {
                 0 -> server.kick("Timed out")
@@ -99,6 +101,13 @@ class EnduranceTest {
                     farm.restartGame()
                     farm.bot.start()
                 }
+                13 -> {
+                    val pot = server.pots.keys.random(random)
+                    server.closedPots += pot
+                    after(minutes = 3.0) { server.closedPots -= pot }
+                }
+                // Poussé par un animal ou un autre joueur
+                14 -> server.position?.let { server.body.put(it.copy(x = it.x + random.nextDouble(-1.0, 1.0), z = it.z + random.nextDouble(-1.0, 1.0))) }
             }
         }
     }
@@ -107,10 +116,18 @@ class EnduranceTest {
     @MethodSource("seeds")
     fun `se remet de tout et ne perd pas le compte`(seed: Int) {
         val farm = Farm()
-        repeat(6) { farm.server.addStation("st$it") }
+        // Trois stations seules, et quatre autour d'un même home
+        val pots = Farm.HORSESHOE.drop(3).take(4)
+        repeat(3) { farm.server.addStation("st$it") }
+        pots.forEach { farm.server.addPot(it) }
+        farm.server.addPlace("ferme", Farm.HORSESHOE_HOME)
         farm.server.addChest("graines", *Array(27) { Farm.seeds() })
         farm.server.addChest("coffre", FakeServer.buckets(16), FakeServer.buckets(16))
-        farm.configure { it.copy(homes = Homes(buckets = "coffre", seeds = "graines")) }
+        farm.configure {
+            it.copy(stations = it.stations + Station("ferme", pots = pots.map { pot -> Pot(pot) }), homes = Homes(buckets = "coffre", seeds = "graines"))
+        }
+        farm.server.predictsWater = seed % 2 == 0
+        farm.server.blocksDelay = seed % 4 * 20
         farm.bot.start()
 
         val trouble = Trouble(farm, Random(seed))

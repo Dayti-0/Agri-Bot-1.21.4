@@ -3,6 +3,7 @@
 	"package": "fr.nix.agribot.mixin",
 	"compatibilityLevel": "JAVA_21",
 	"client": [
+		"ClientPlayerEntityMixin",
 		"MinecraftClientAccessor"
 	],
 	"injectors": {
