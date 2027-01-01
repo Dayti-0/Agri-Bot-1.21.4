@@ -2,9 +2,6 @@
 
 Mod Fabric pour Minecraft 1.21.4 qui s'occupe des stations de croissance de SurvivalWorld : il se connecte, récolte, replante, arrose, puis attend la prochaine récolte et recommence.
 
-> [!WARNING]
-> Le [règlement de SurvivalWorld](https://survivalworld.gitbook.io/survivalworld/la-boite-a-informations/reglement-in-game) interdit les systèmes qui jouent à la place du joueur et les systèmes d'anti-AFK. Sans l'accord de l'équipe du serveur, utiliser ce mod peut faire sanctionner votre compte.
-
 ![L'accueil du panneau](docs/images/accueil.jpg)
 
 | Culture | Statistiques |
