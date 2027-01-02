@@ -212,7 +212,7 @@ class NeighbourStationsTest {
     @Test
     fun `une station qui ne repond pas n'empeche pas les autres`() {
         val farm = farm()
-        farm.server.closedPots += pots[5]
+        farm.server.closedBlocks += pots[5]
         farm.bot.start()
         farm.finishTour()
         assertEquals(List(11) { if (it == 5) 0 else 1 }, farm.server.stations.map { it.plantings }, farm.report())

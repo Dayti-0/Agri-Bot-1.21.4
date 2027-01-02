@@ -1,6 +1,7 @@
 package fr.nix.agribot.core.simulation
 
 import fr.nix.agribot.core.game.Box
+import fr.nix.agribot.core.game.Container
 import fr.nix.agribot.core.game.FlowerPot
 import fr.nix.agribot.core.game.Obstacle
 import fr.nix.agribot.core.game.Position
@@ -20,6 +21,8 @@ enum class FakeBlock(val kind: Obstacle.Kind, val width: Double, val height: Dou
     SLAB(Obstacle.Kind.SOLID, 1.0, 0.5),
     FENCE(Obstacle.Kind.SOLID, 0.25, 1.0, reach = 1.5),
     POT(Obstacle.Kind.POT, 0.375, 0.375),
+    CHEST(Obstacle.Kind.SOLID, 0.875, 0.875),
+    HOPPER(Obstacle.Kind.SOLID, 1.0, 1.0),
     LAVA(Obstacle.Kind.HARMFUL, 1.0, 0.9);
 
     fun box(spot: Spot, top: Double = height): Box {
@@ -33,6 +36,7 @@ class FakeWorld : Terrain {
     private val blocks = HashMap<Spot, FakeBlock>()
     private val plants = HashMap<Spot, String>()
     private val holes = HashSet<Spot>()
+    private val chests = HashMap<Spot, List<Spot>>()
 
     fun put(block: FakeBlock, vararg spots: Spot) = spots.forEach { blocks[it] = block }
 
@@ -51,9 +55,21 @@ class FakeWorld : Terrain {
         if (plant == null) plants.remove(spot) else plants[spot] = plant
     }
 
+    /** Entoure un bloc d'un mur, à deux blocs de lui */
+    fun wallIn(spot: Spot) {
+        for (x in -2..2) for (z in -2..2) if (x == -2 || x == 2 || z == -2 || z == 2) put(FakeBlock.STONE, spot.x + x..spot.x + x, spot.y..spot.y + 2, spot.z + z..spot.z + z)
+    }
+
+    /** Un coffre, ou un grand coffre de deux blocs */
+    fun putChest(vararg spots: Spot) {
+        put(FakeBlock.CHEST, *spots)
+        spots.forEach { chests[it] = spots.toList() }
+    }
+
     fun remove(spot: Spot) {
         blocks.remove(spot)
         plants.remove(spot)
+        chests.remove(spot)
     }
 
     override fun obstacles(zone: Box): List<Obstacle> = buildList {
@@ -100,9 +116,15 @@ class FakeWorld : Terrain {
 
     override fun potAt(spot: Spot): FlowerPot? = if (blocks[spot] == FakeBlock.POT) FlowerPot(spot, plants[spot]) else null
 
-    override fun potsIn(zone: Box): List<FlowerPot> = blocks.keys
+    override fun potsIn(zone: Box): List<FlowerPot> = spotsIn(zone).mapNotNull(::potAt)
+
+    override fun containerAt(spot: Spot): Container? =
+        chests[spot]?.let { spots -> Container(spots, isDrained = spots.any { blocks[it.copy(y = it.y - 1)] == FakeBlock.HOPPER }) }
+
+    override fun containersIn(zone: Box): List<Container> = spotsIn(zone).mapNotNull(::containerAt).distinctBy { it.spot }
+
+    private fun spotsIn(zone: Box) = blocks.keys
         .filter { it.x + 0.5 in zone.minX..zone.maxX && it.y + 0.0 in zone.minY..zone.maxY && it.z + 0.5 in zone.minZ..zone.maxZ }
-        .mapNotNull(::potAt)
 
     companion object {
         /** Hauteur du sol */

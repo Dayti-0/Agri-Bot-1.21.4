@@ -7,14 +7,17 @@ import fr.nix.agribot.core.chat.AutoReply
 import fr.nix.agribot.core.chat.ChatText
 import fr.nix.agribot.core.chat.MistralAi
 import fr.nix.agribot.core.chat.ReplyAi
+import fr.nix.agribot.core.config.ChestsFound
 import fr.nix.agribot.core.config.LegacyImport
 import fr.nix.agribot.core.config.Problem
 import fr.nix.agribot.core.config.Secrets
 import fr.nix.agribot.core.config.Settings
 import fr.nix.agribot.core.config.findProblems
+import fr.nix.agribot.core.config.followHomes
 import fr.nix.agribot.core.config.followStations
 import fr.nix.agribot.core.config.gathered
 import fr.nix.agribot.core.config.repaired
+import fr.nix.agribot.core.farm.ChestPicker
 import fr.nix.agribot.core.farm.FarmLedger
 import fr.nix.agribot.core.farm.FarmMemory
 import fr.nix.agribot.core.farm.FarmWatcher
@@ -94,11 +97,13 @@ class AgriCore(
             override fun onArrived() = autoReply.onArrived()
             override fun onLeft() = autoReply.reset()
             override fun onStationsFound(found: Neighbourhood) = gather(found)
+            override fun onChestsFound(found: ChestsFound) = save(settings.copy(chests = settings.chests.gathered(found)))
         },
         clock, zone,
     )
 
     val watcher = FarmWatcher(game, { settings }, signals, ledger, stats, journal)
+    val chestPicker = ChestPicker(game, { settings }, watcher::lastHome) { save(settings.copy(chests = it)) }
 
     init {
         if (isFirstLaunch) importOldFiles()
@@ -128,8 +133,9 @@ class AgriCore(
 
     private fun save(newSettings: Settings, newSecrets: Secrets, doubles: Map<String, Spot>) {
         val repairs = mutableListOf<String>()
-        val valid = newSettings.repaired(repairs)
+        val repaired = newSettings.repaired(repairs)
         repairs.forEach { journal.warn("agribot.log.setting_fixed", it) }
+        val valid = repaired.copy(chests = repaired.chests.followHomes(settings.stations, repaired.stations, doubles))
         ledger.renameStations(followStations(settings.stations, valid.stations, doubles))
         if (valid != settings) settingsStore.save(valid)
         if (newSecrets != secrets) secretsStore.save(newSecrets)
@@ -137,9 +143,10 @@ class AgriCore(
         secrets = newSecrets
     }
 
-    /** Enregistre les stations trouvées autour d'un home. Ce que le mod sait déjà d'elles les suit. */
+    /** Enregistre les stations et les coffres trouvés autour d'un home. Ce que le mod sait déjà d'eux les suit. */
     private fun gather(found: Neighbourhood) {
-        save(settings.copy(stations = settings.stations.gathered(found.home, found.pots, found.doubles)), secrets, found.doubles)
+        val stations = settings.stations.gathered(found.home, found.pots, found.doubles)
+        save(settings.copy(stations = stations, chests = settings.chests.gathered(found.chests)), secrets, found.doubles)
         val removed = found.doubles.keys.filter { !it.equals(found.home, ignoreCase = true) }
         if (removed.isNotEmpty()) journal.info("agribot.log.homes_replaced", found.home, removed.joinToString())
     }
@@ -166,13 +173,18 @@ class AgriCore(
     }
 
     /** Clic droit du joueur ou du bot sur un bloc */
-    fun onUse(block: Spot) = guarded("use") { if (!bot.isActing) watcher.onUse(block) }
+    fun onUse(block: Spot) = guarded("use") {
+        if (bot.isActing) return@guarded
+        watcher.onUse(block)
+        chestPicker.onUse(block)
+    }
 
     /** À appeler à chaque tick du jeu */
     fun tick() {
         guarded("bot") { bot.tick() }
         guarded("autoReply") { autoReply.tick() }
         guarded("watcher") { if (bot.isActing) watcher.reset() else watcher.tick() }
+        guarded("chestPicker") { if (bot.isActing || !isOnServer) chestPicker.reset() else chestPicker.tick() }
     }
 
     private val brokenParts = mutableSetOf<String>()

@@ -118,9 +118,9 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
     /** Lieux sur un autre serveur du réseau : le joueur y passe ce nombre de ticks après l'annonce de la téléportation */
     val remotePlaces = mutableMapOf<String, Int>()
 
-    /** Lieux et pots de fleurs où le serveur ignore les clics */
+    /** Lieux et blocs où le serveur ignore les clics */
     var closedPlaces = mutableSetOf<String>()
-    val closedPots = mutableSetOf<Spot>()
+    val closedBlocks = mutableSetOf<Spot>()
 
     /** Ticks pour recevoir les blocs autour du joueur après une téléportation */
     var blocksDelay = 0
@@ -152,6 +152,9 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
     val said = mutableListOf<String>()
     val visits = mutableListOf<String>()
     var connections = 0
+
+    /** Objets tombés par terre : tenus par le curseur pendant une coupure, ou de trop dans l'inventaire */
+    val dropped = mutableListOf<Item>()
 
     /** Mots de passe reçus d'un joueur déjà identifié */
     var uselessLogins = 0
@@ -311,15 +314,28 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
         return FakeStation(this, bucketsToFill).also { pots[pot] = it }
     }
 
+    /** Un coffre devant lequel mène un home, loin des stations */
     fun addChest(name: String, vararg items: Item, far: Boolean = true): Array<Item?> {
-        val chest = arrayOfNulls<Item>(27)
-        items.forEachIndexed { index, item -> chest[index] = item }
         val home = Position(if (far) 900.5 else 90.5, 64.0, places.size * 5 + 0.5)
         val target = home.copy(y = 65.5, z = home.z + 2)
-        world.put(FakeBlock.STONE, target.spot)
-        chests[target.spot] = chest
         places[name] = FakePlace(home, target)
+        return putChest(target.spot, items = items)
+    }
+
+    /** Un coffre sans home à lui. Deux blocs pour un grand coffre. */
+    fun putChest(vararg spots: Spot, items: Array<out Item> = emptyArray()): Array<Item?> {
+        val chest = arrayOfNulls<Item>(27 * spots.size)
+        items.copyInto(chest)
+        world.putChest(*spots)
+        spots.forEach { chests[it] = chest }
         return chest
+    }
+
+    /** Retire un pot ou un coffre du monde */
+    fun destroy(spot: Spot) {
+        world.remove(spot)
+        pots.remove(spot)
+        chests.remove(spot)
     }
 
     fun addPlace(name: String, position: Position = Position(0.5, 64.0, 200.5 + places.size), target: Position = position.copy(y = 65.5, z = position.z + 5)) {
@@ -351,6 +367,9 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
         sync()
     }
 
+    /** Un menu ouvert par une commande, sans aucun clic sur un bloc */
+    fun openMenuByCommand() = open(ServerMenu.Kind.CHEST, arrayOfNulls(27))
+
     /** @param remembers Le hub reconnaît le joueur. Sinon, il doit s'identifier à nouveau. */
     fun sendToHub(remembers: Boolean = true) = sendAway(Zone.HUB, remembers)
 
@@ -358,6 +377,7 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
     fun sendToLoginServer() = sendAway(Zone.LOGIN, remembers = false)
 
     private fun sendAway(zone: Zone, remembers: Boolean) {
+        closeOnServer()
         serverInventory.copyInto(farmInventory)
         transferTo(zone) { isLoggedIn = remembers }
     }
@@ -419,6 +439,7 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
     }
 
     private fun leaveWorld() {
+        serverCursor?.let(dropped::add)
         connectionId++
         network.clear()
         link = Link.OFFLINE
@@ -580,7 +601,7 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
                 open(ServerMenu.Kind.HUB, arrayOfNulls<Item>(27).also { it[13] = Item(Items.NETHERITE_AXE, 1, 1) })
             }
             zoneOfPlayer != Zone.FARM -> Unit
-            placeName in closedPlaces || block == null || block in closedPots -> sync()
+            placeName in closedPlaces || block == null || block in closedBlocks -> sync()
             block in chests -> open(ServerMenu.Kind.CHEST, chests.getValue(block))
             block in pots -> {
                 val station = pots.getValue(block)
@@ -624,9 +645,10 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
     }
 
     private fun plant(station: FakeStation, slot: Int) {
-        val held = serverInventory[slot]
-        val plant = Plants.all.find { it.seed == held?.id && it.id == plantSown } ?: return sync()
-        if (held == null) return sync()
+        val held = serverInventory[slot] ?: return sync()
+        // Le nom écrit sur la graine décide de ce qui pousse
+        val named = Plants.all.find { plant -> held.label.any { it.endsWith(plant.name) } }
+        val plant = named ?: Plants.all.find { it.seed == held.id && it.id == plantSown } ?: return sync()
         val isAccepted = station.plant == null
         if (isAccepted) station.sow(plant)
         // Refusée, la graine reste en main, sauf une boule de neige : le jeu la lance
@@ -662,7 +684,7 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
     private fun closeOnServer() {
         serverMenu = null
         // Le serveur rend au joueur ce qu'il tenait
-        serverCursor?.let { held -> store(serverInventory, held) }
+        serverCursor?.let { held -> store(serverInventory, held) }?.let(dropped::add)
         serverCursor = null
     }
 
@@ -720,6 +742,8 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
 
         private fun Item.minusOne(): Item? = if (count > 1) copy(count = count - 1) else null
 
+        private fun Item.stacksWith(other: Item) = id == other.id && label == other.label
+
         private fun useWaterBucket(inventory: Array<Item?>, slot: Int) {
             val held = inventory[slot] ?: return
             if (held.count == 1) {
@@ -735,7 +759,7 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
             var left = item.count
             for (slot in slots) {
                 val existing = inventory[slot] ?: continue
-                if (existing.id != item.id || left == 0) continue
+                if (!existing.stacksWith(item) || left == 0) continue
                 val moved = minOf(left, existing.maxCount - existing.count).coerceAtLeast(0)
                 inventory[slot] = existing.copy(count = existing.count + moved)
                 left -= moved
@@ -765,7 +789,7 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
                     return cursor
                 }
                 Click.LEFT -> {
-                    if (cursor != null && item != null && cursor.id == item.id) {
+                    if (cursor != null && item != null && cursor.stacksWith(item)) {
                         val moved = minOf(cursor.count, item.maxCount - item.count)
                         container[index] = item.copy(count = item.count + moved)
                         return if (moved == cursor.count) null else cursor.copy(count = cursor.count - moved)
@@ -780,8 +804,8 @@ class FakeServer(val clock: FakeClock, val zone: ZoneId, val latency: Int = 2) :
                         container[index] = if (item.count > taken) item.copy(count = item.count - taken) else null
                         return item.copy(count = taken)
                     }
-                    if (item != null && (item.id != cursor.id || item.count >= item.maxCount)) {
-                        if (item.id == cursor.id) return cursor
+                    if (item != null && (!item.stacksWith(cursor) || item.count >= item.maxCount)) {
+                        if (item.stacksWith(cursor)) return cursor
                         container[index] = cursor
                         return item
                     }

@@ -17,6 +17,7 @@ data class Settings(
     val server: ServerSettings = ServerSettings(),
     val crop: CropSettings = CropSettings(),
     val stations: List<Station> = emptyList(),
+    val chests: List<Chest> = emptyList(),
     val homes: Homes = Homes(),
     val buckets: BucketSettings = BucketSettings(),
     val schedule: ScheduleSettings = ScheduleSettings(),
@@ -36,6 +37,22 @@ data class Settings(
 
     /** Station qui porte ce nom, même désactivée */
     fun stop(name: String): Stop = stations.firstNotNullOfOrNull { station -> station.stops.find { it.name == name } } ?: Stop(name, name)
+
+    /** Coffres où prendre des seaux : ceux des stations d'abord, puis ceux qui ont leur propre home */
+    val bucketDepots: List<Depot> get() = near(ChestRole.BUCKETS) + far(homes.buckets, homes.backup)
+
+    /** Coffres où prendre des graines, dans le même ordre */
+    val seedDepots: List<Depot> get() = near(ChestRole.SEEDS) + far(homes.seeds)
+
+    /**
+     * Coffres où laisser des seaux.
+     * @param untilLater Ils resserviront bientôt. Sinon, ils sont vraiment en trop : le coffre de secours passe avant l'autre.
+     */
+    fun depotsForExtraBuckets(untilLater: Boolean): List<Depot> =
+        near(ChestRole.BUCKETS) + far(homes.buckets, homes.backup).let { if (untilLater) it else it.reversed() }
+
+    private fun near(role: ChestRole) = chests.filter { it.has(role) }.map { Depot(it.home, it.spot) }
+    private fun far(vararg homes: String) = homes.filter { it.isNotBlank() }.map { Depot(it) }
 
     // Calculé à la demande, jamais écrit dans le fichier
     @delegate:Transient
@@ -57,6 +74,7 @@ data class Settings(
 
         /** Stations autour d'un même home */
         const val MAX_POTS = 60
+        const val MAX_CHESTS = 40
         const val MAX_BOOST = 1000f
 
         /** Durées d'eau proposées, en minutes : de 5h à 12h */
@@ -80,7 +98,7 @@ data class CropSettings(
     val waterMinutes: Int = 720,
 )
 
-/** Homes des coffres. Un nom vide désactive la fonction correspondante. */
+/** Homes qui mènent juste devant un coffre, loin des stations. Un nom vide désactive la fonction correspondante. */
 data class Homes(
     val buckets: String = "coffre",
     val backup: String = "",

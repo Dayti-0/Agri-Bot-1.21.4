@@ -39,6 +39,15 @@ class Obstacle(val box: Box, val kind: Kind) {
 /** @param plant Objet de la plante mise en pot, null si le pot est vide */
 data class FlowerPot(val spot: Spot, val plant: String? = null)
 
+/**
+ * Coffre, tonneau ou autre bloc où le joueur range ses affaires.
+ * @param spots Ses blocs : deux pour un grand coffre, toujours dans le même ordre
+ * @param isDrained Un entonnoir posé dessous le vide
+ */
+data class Container(val spots: List<Spot>, val isDrained: Boolean = false) {
+    val spot: Spot get() = spots.first()
+}
+
 /** Le monde autour du joueur. Ce que le jeu n'a pas encore chargé semble vide. */
 interface Terrain {
     /** Tout ce qui touche cette zone */
@@ -51,4 +60,10 @@ interface Terrain {
     fun potAt(spot: Spot): FlowerPot?
 
     fun potsIn(zone: Box): List<FlowerPot>
+
+    /** Coffre dont l'un des blocs se trouve là, null s'il n'y en a pas */
+    fun containerAt(spot: Spot): Container?
+
+    /** Les coffres de cette zone, chacun une seule fois */
+    fun containersIn(zone: Box): List<Container>
 }

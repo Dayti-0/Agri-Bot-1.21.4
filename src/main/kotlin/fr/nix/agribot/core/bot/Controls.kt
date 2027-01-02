@@ -4,15 +4,18 @@ import fr.nix.agribot.core.config.Settings
 import fr.nix.agribot.core.game.Click
 import fr.nix.agribot.core.game.Game
 import fr.nix.agribot.core.game.InventorySlots
+import fr.nix.agribot.core.game.Item
 import fr.nix.agribot.core.game.Items
 import fr.nix.agribot.core.game.Link
 import fr.nix.agribot.core.game.Menu
 import fr.nix.agribot.core.game.Position
 import fr.nix.agribot.core.game.Spot
+import fr.nix.agribot.core.game.emptySlot
 import fr.nix.agribot.core.game.slotOf
 import fr.nix.agribot.core.msg
+import fr.nix.agribot.core.plant.isSeed
 import fr.nix.agribot.core.server.ServerSignals
-import fr.nix.agribot.core.walk.aimPoints
+import fr.nix.agribot.core.walk.Target
 
 const val TICKS_PER_SECOND = 20
 
@@ -58,8 +61,8 @@ class Controls(
     var home: String? = null
         private set
 
-    /** Pot de fleurs de la station : le bot le vise avant chaque clic. Null ailleurs que devant une station. */
-    var pot: Spot? = null
+    /** Pot de fleurs de la station, ou coffre : le bot le vise avant chaque clic. Null s'il clique droit devant lui. */
+    var target: Target? = null
 
     /** Endroit où le bot doit se trouver, null pendant un déplacement voulu */
     private var anchor: Position? = null
@@ -238,28 +241,28 @@ class Controls(
     /** Oblige à repasser par le home avant la prochaine station */
     fun forgetHome() {
         home = null
-        pot = null
+        target = null
     }
 
     /** Pot de fleurs que le joueur a devant lui, null s'il regarde autre chose */
     fun potInFront(): Spot? = game.aimedBlock?.takeIf { game.terrain.potAt(it) != null }
 
-    /** Regarde un pot de fleurs. @return false s'il est trop loin ou caché */
-    suspend fun aimAt(pot: Spot): Boolean {
-        if (game.aimedBlock == pot) return true
-        for (point in pot.aimPoints) {
+    /** Regarde un pot de fleurs ou un coffre. @return false s'il est trop loin ou caché */
+    suspend fun aimAt(target: Target): Boolean {
+        if (game.aimedBlock in target.spots) return true
+        for (point in target.aimPoints) {
             val eyes = game.eyes ?: return false
-            if (game.terrain.firstBlock(eyes, point) != pot) continue
+            if (eyes.distanceTo(point) > REACH || game.terrain.firstBlock(eyes, point) !in target.spots) continue
             game.lookAt(point)
-            if (waitUntil(AIM_TICKS) { game.aimedBlock == pot }) return true
+            if (waitUntil(AIM_TICKS) { game.aimedBlock in target.spots }) return true
         }
         return false
     }
 
-    /** Clic droit sur le pot de la station, ou sur ce que le joueur a devant lui s'il n'y a pas de pot */
+    /** Clic droit sur la station ou le coffre, ou sur ce que le joueur a devant lui s'il n'y a pas de pot */
     suspend fun useItem() {
         // Le pot est petit, et les yeux descendent quand le joueur s'accroupit : viser à nouveau avant chaque clic
-        val target = pot ?: potInFront().also { pot = it }
+        val target = target ?: potInFront()?.let(Target::pot).also { target = it }
         // Ne rien verser ni semer à côté
         if (target != null && !aimAt(target)) throw StationFailure(msg("agribot.error.pot_hidden"))
         game.useItem()
@@ -299,28 +302,41 @@ class Controls(
         waitMs(pauseMs)
     }
 
+    suspend fun bringToHotbar(id: String): Boolean = bringToHotbar { it.id == id }
+
     /** Prend dans la barre d'objets un objet resté dans l'inventaire. @return false si ce n'est pas possible */
-    suspend fun bringToHotbar(id: String): Boolean {
+    suspend fun bringToHotbar(wanted: (Item) -> Boolean): Boolean {
         repeat(3) {
             val inventory = game.inventory
-            if (inventory.slotOf(id, InventorySlots.HOTBAR) != null) return true
-            val source = inventory.slotOf(id, InventorySlots.MAIN) ?: return false
-            val target = freeHotbarSlot(id) ?: return false
+            if (inventory.slotOf(InventorySlots.HOTBAR, wanted) != null) return true
+            val source = inventory.slotOf(InventorySlots.MAIN, wanted) ?: return false
+            val target = freeHotbarSlot() ?: return false
             game.swapWithHotbar(source, target)
-            waitUntil(TICKS_PER_SECOND) { game.inventory.getOrNull(target)?.id == id }
+            waitUntil(TICKS_PER_SECOND) { game.inventory.getOrNull(target)?.let(wanted) == true }
             // Laisser au serveur le temps de refuser l'échange
             wait(CLICK_TICKS)
         }
-        return game.inventory.slotOf(id, InventorySlots.HOTBAR) != null
+        return game.inventory.slotOf(InventorySlots.HOTBAR, wanted) != null
     }
 
     /** Case vide, sinon une case dont le bot n'a pas besoin. En partant de la droite, comme le jeu. */
-    private fun freeHotbarSlot(wanted: String): Int? {
+    private fun freeHotbarSlot(): Int? {
         val inventory = game.inventory
-        val slots = InventorySlots.HOTBAR.reversed()
-        val seed = settings.plant.seed
-        return slots.firstOrNull { inventory.getOrNull(it) == null }
-            ?: slots.firstOrNull { slot -> inventory[slot].let { it != null && !it.isBucket && it.id != seed && it.id != wanted } }
+        val plant = settings.plant
+        return inventory.emptySlot(InventorySlots.HOTBAR.reversed())
+            ?: inventory.slotOf(InventorySlots.HOTBAR.reversed()) { !it.isBucket && !plant.isSeed(it) }
+    }
+
+    /** Prend une case vide en main : un seau d'eau arroserait la station à ouvrir, et une fleur resterait dans le premier pot vide */
+    suspend fun emptyHand() {
+        val inventory = game.inventory
+        val hotbar = InventorySlots.HOTBAR
+        val slot = inventory.emptySlot(hotbar)
+            ?: inventory.slotOf(hotbar) { settings.plant.isSeed(it) }
+            ?: inventory.slotOf(hotbar) { !it.isBucket }
+            ?: return
+        game.select(slot)
+        wait(CLICK_TICKS)
     }
 
     /** Relâche les touches et ferme le menu, avant de passer à autre chose */
@@ -345,6 +361,9 @@ class Controls(
 
         /** Attente d'un menu après un clic droit */
         private const val MENU_TICKS = 5 * TICKS_PER_SECOND
+
+        /** Un joueur atteint un bloc à 4,5 blocs de ses yeux */
+        private const val REACH = 4.5
 
         /** Le jeu met à jour le bloc visé une fois par tick */
         private const val AIM_TICKS = 4

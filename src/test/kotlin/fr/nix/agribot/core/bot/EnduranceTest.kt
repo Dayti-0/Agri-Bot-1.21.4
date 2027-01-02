@@ -1,9 +1,13 @@
 package fr.nix.agribot.core.bot
 
+import fr.nix.agribot.core.config.Chest
 import fr.nix.agribot.core.config.Homes
 import fr.nix.agribot.core.config.Pot
 import fr.nix.agribot.core.config.Station
 import fr.nix.agribot.core.farm.WaitReason
+import fr.nix.agribot.core.game.Item
+import fr.nix.agribot.core.game.Spot
+import fr.nix.agribot.core.game.countBuckets
 import fr.nix.agribot.core.plant.Plants
 import fr.nix.agribot.core.simulation.FakeServer
 import fr.nix.agribot.core.simulation.Farm
@@ -102,9 +106,9 @@ class EnduranceTest {
                     farm.bot.start()
                 }
                 13 -> {
-                    val pot = server.pots.keys.random(random)
-                    server.closedPots += pot
-                    after(minutes = 3.0) { server.closedPots -= pot }
+                    val block = (server.pots.keys + NEAR_CHESTS).random(random)
+                    server.closedBlocks += block
+                    after(minutes = 3.0) { server.closedBlocks -= block }
                 }
                 // Poussé par un animal ou un autre joueur
                 14 -> server.position?.let { server.body.put(it.copy(x = it.x + random.nextDouble(-1.0, 1.0), z = it.z + random.nextDouble(-1.0, 1.0))) }
@@ -121,11 +125,23 @@ class EnduranceTest {
         repeat(3) { farm.server.addStation("st$it") }
         pots.forEach { farm.server.addPot(it) }
         farm.server.addPlace("ferme", Farm.HORSESHOE_HOME)
-        farm.server.addChest("graines", *Array(27) { Farm.seeds() })
-        farm.server.addChest("coffre", FakeServer.buckets(16), FakeServer.buckets(16))
+        // Des coffres loin des stations, à côté d'elles, ou les deux
+        val hasFar = seed % 3 != 1
+        val hasNear = seed % 3 != 0
+        val seeds = Array(27) { Farm.seeds() }
+        val buckets = arrayOf(FakeServer.buckets(16), FakeServer.buckets(16))
+        val chests = mutableListOf<Array<Item?>>()
+        if (hasFar) chests += listOf(farm.server.addChest("graines", *seeds), farm.server.addChest("coffre", *buckets))
+        if (hasNear) chests += NEAR_CHESTS.zip(listOf(seeds, buckets)).map { (spot, items) -> farm.server.putChest(spot, items = items) }
         farm.configure {
-            it.copy(stations = it.stations + Station("ferme", pots = pots.map { pot -> Pot(pot) }), homes = Homes(buckets = "coffre", seeds = "graines"))
+            it.copy(
+                stations = it.stations + Station("ferme", pots = pots.map { pot -> Pot(pot) }),
+                chests = if (hasNear) listOf(Chest("ferme", NEAR_CHESTS[0], seeds = true), Chest("ferme", NEAR_CHESTS[1], buckets = true)) else emptyList(),
+                homes = if (hasFar) Homes(buckets = "coffre", seeds = "graines") else Homes(buckets = ""),
+            )
         }
+        fun allBuckets() = (chests.flatMap { it.toList() } + farm.server.carried + farm.server.dropped).countBuckets()
+        val bucketsAtFirst = allBuckets()
         farm.server.predictsWater = seed % 2 == 0
         farm.server.blocksDelay = seed % 4 * 20
         farm.server.loginServer = (seed % 5 * 20).takeIf { seed % 3 == 0 }
@@ -170,6 +186,7 @@ class EnduranceTest {
         assertTrue(harvests.all { it >= possible / 2 }) { "$harvests sur $possible possibles, ${story()}" }
         assertEquals(harvests.sum(), farm.core.stats.stats.total.harvested, "récoltes comptées, ${story()}")
         assertEquals(farm.server.stations.sumOf { it.plantings }, farm.core.stats.stats.total.planted, "semis comptés, ${story()}")
+        assertEquals(bucketsAtFirst, allBuckets(), "seaux, ${story()}")
     }
 
     companion object {
@@ -179,6 +196,9 @@ class EnduranceTest {
 
         const val DAYS = 6
         const val DAY_MS = 24L * 3600 * 1000
+
+        /** Graines, puis seaux */
+        val NEAR_CHESTS = listOf(Spot(210, 64, 6), Spot(198, 64, 1))
 
         /** Un incident toutes les minutes de travail, en moyenne */
         const val TICKS_BETWEEN_TROUBLES = 60 * TICKS_PER_SECOND

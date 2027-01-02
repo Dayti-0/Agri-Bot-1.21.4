@@ -2,6 +2,7 @@ package fr.nix.agribot.gametest
 
 import fr.nix.agribot.core.bot.Phase
 import fr.nix.agribot.core.config.BucketSettings
+import fr.nix.agribot.core.config.Chest
 import fr.nix.agribot.core.config.Homes
 import fr.nix.agribot.core.config.ScheduleSettings
 import fr.nix.agribot.core.config.Secrets
@@ -11,6 +12,7 @@ import fr.nix.agribot.core.config.Station
 import fr.nix.agribot.core.farm.WaitReason
 import fr.nix.agribot.core.game.Click
 import fr.nix.agribot.core.game.Link
+import fr.nix.agribot.core.walk.chestCenter
 import fr.nix.agribot.core.walk.potCenter
 import fr.nix.agribot.game.toSpot
 import fr.nix.agribot.ui.kit.tr
@@ -61,6 +63,8 @@ class FarmGameTest {
             context.scenario("exclusion") { context.stopsWhenBanned(server) }
             context.scenario("travail-a-la-main") { context.playerDoesOneStation(server) }
             context.scenario("stations-voisines") { context.neighboursOnFoot(server) }
+            context.scenario("coffres-voisins") { context.chestsOnFoot(server) }
+            context.scenario("coffre-choisi") { context.playerPicksAChest(server) }
         }
     }
 
@@ -341,15 +345,94 @@ class FarmGameTest {
             checkEquals(Blocks.POTTED_POPPY, farm.blockAt(horseshoe.poppy), "pot décoré")
         }
         onClient {
-            val (single, group) = core.settings.stations.also { checkEquals(listOf("station1", Horseshoe.HOME), it.map(Station::name), "homes gardés") }
-            checkEquals(emptyList(), single.pots, "stations autour de station1")
-            checkEquals(horseshoe.pots.map { it.toSpot() }, group.pots.map { it.spot }, "stations trouvées")
+            checkEquals(listOf(Station("station1"), horseshoe.station), core.settings.stations, "homes gardés et stations trouvées")
+            checkEquals(horseshoe.chests, core.settings.chests.toSet(), "coffres trouvés")
             check(core.journal.entries.any { it.text.key == "agribot.log.pots_unreachable" }) { "le pot sous verre n'a pas été signalé" }
         }
         setScreen { AgriScreen(core, null, null, Tab.STATIONS) }
         waitTicks(2)
         photograph("page-plan")
         setScreen { null }
+    }
+
+    /** Le matin, le bot range ses seaux à côté des stations. L'après-midi, il les reprend. Les graines aussi sont à deux pas. */
+    private fun ClientGameTestContext.chestsOnFoot(server: TestDedicatedServerContext) {
+        fun setMorning(isMorning: Boolean) = onClient {
+            val buckets = BucketSettings(target = 8, singleInMorning = isMorning, singleStart = 0, singleEnd = 24 * 60 - 1)
+            core.save(core.settings.copy(stations = listOf(horseshoe.station), chests = horseshoe.chests.toList(), homes = Homes(buckets = ""), buckets = buckets))
+        }
+        fun checkBuckets(carried: Int, stored: Int) {
+            waitForDeparture(server)
+            server.act {
+                checkEquals(carried, farm.countCarried(Items.BUCKET, Items.WATER_BUCKET), "seaux sur le joueur")
+                checkEquals(stored, farm.countInChest(Horseshoe.BUCKETS, Items.BUCKET, Items.WATER_BUCKET), "seaux dans le coffre")
+                checkEquals(listOf("home ${Horseshoe.HOME}"), farm.commands.filter { it.startsWith("home") }, "homes où le bot est allé")
+                checkEquals(0, farm.counted(Stats.DAMAGE_TAKEN), "blessures")
+            }
+        }
+        server.act { farm.give(ItemStack(Items.WHEAT_SEEDS, 3), ItemStack(Items.BUCKET, 8)) }
+        setMorning(true)
+        sessionWith(server, horseshoe.names) {
+            waitFor({ core.bot.task?.key == "agribot.task.deposit_buckets" && core.game.menu != null }, SESSION_TICKS)
+            waitTicks(10)
+            photograph("bot-coffre")
+            onClient { check(it.currentScreen?.button(tr("agribot.buckets")) == null) { "les boutons du coffre ne sont pas pour le bot" } }
+        }
+        checkBuckets(carried = 1, stored = 7)
+        setMorning(false)
+        sessionWith(server, horseshoe.names)
+        checkBuckets(carried = 8, stored = 0)
+        val sown = 2 * horseshoe.names.size
+        server.act { checkEquals(3 + 64 - sown, farm.countCarried(Items.WHEAT_SEEDS) + farm.countInChest(Horseshoe.SEEDS, Items.WHEAT_SEEDS), "graines restantes") }
+    }
+
+    /** Le joueur ouvre un coffre et clique sur « Seaux ». Une pile tenue par le curseur ne doit pas tomber par terre. */
+    private fun ClientGameTestContext.playerPicksAChest(server: TestDedicatedServerContext) {
+        onClient { core.save(core.settings.copy(stations = listOf(horseshoe.station), chests = emptyList())) }
+        playing(server) {
+            val game = core.game
+            fun chests() = onClient { core.settings.chests }
+            fun open(chest: BlockPos) {
+                onClient { game.lookAt(chest.toSpot().chestCenter) }
+                waitTicks(2)
+                onClient { game.useItem() }
+                waitFor({ core.chestPicker.home != null }, 100)
+                waitTicks(10)
+            }
+            onClient { game.command("home ${Horseshoe.HOME}") }
+            waitTicks(60)
+            open(horseshoe.bucketChest)
+            onClient { it.currentScreen!!.checkLayout("coffre") }
+            photograph("coffre-ouvert")
+
+            onClient { game.click(game.menu!!.slotOfInventory(SEEDS), Click.LEFT) }
+            waitTicks(5)
+            click("agribot.buckets")
+            waitTicks(10)
+            val chosen = Chest(Horseshoe.HOME, horseshoe.bucketChest.toSpot(), buckets = true)
+            checkEquals(listOf(chosen), chests(), "coffre choisi")
+            onClient { checkEquals("wheat_seeds", game.menu?.cursor?.id, "pile tenue par le curseur") }
+            photograph("coffre-choisi")
+            // Le bouton ne garde pas le clavier pour lui
+            input.pressKey(GLFW.GLFW_KEY_SPACE)
+            waitTicks(2)
+            click("agribot.seeds")
+            click("agribot.seeds")
+            checkEquals(listOf(chosen), chests(), "coffre après deux clics de plus")
+            onClient { game.click(game.menu!!.slotOfInventory(SEEDS), Click.LEFT) }
+            waitTicks(5)
+            input.pressKey(GLFW.GLFW_KEY_ESCAPE)
+            waitTicks(5)
+
+            open(horseshoe.drainedChest)
+            photograph("coffre-entonnoir")
+            onClient {
+                check(core.chestPicker.opened?.isDrained == true) { "l'entonnoir sous le coffre n'a pas été vu" }
+                game.closeMenu()
+                checkEquals(8, game.inventory[SEEDS]?.count, "graines du joueur")
+            }
+            waitTicks(5)
+        }
     }
 
     private fun ClientGameTestContext.waitForTask(key: String, station: String) =

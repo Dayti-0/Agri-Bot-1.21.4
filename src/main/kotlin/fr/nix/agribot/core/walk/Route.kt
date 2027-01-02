@@ -7,6 +7,9 @@ import fr.nix.agribot.core.game.Spot
 /** Milieu d'un pot de fleurs. Il est tout petit : 6 pixels de côté, posé au centre de son bloc. */
 val Spot.potCenter: Position get() = Position(x + 0.5, y + 3 / 16.0, z + 0.5)
 
+/** À peu près le milieu d'un coffre */
+val Spot.chestCenter: Position get() = Position(x + 0.5, y + 0.45, z + 0.5)
+
 /** Où regarder pour viser un pot : son milieu, ou son bord si quelque chose cache le bas */
 val Spot.aimPoints: List<Position> get() = listOf(potCenter, Position(x + 0.5, y + 5.5 / 16, z + 0.5))
 
@@ -71,6 +74,9 @@ fun neighbours(start: Position, pots: List<FlowerPot>): List<FlowerPot> {
     }
     return group
 }
+
+/** Distance à laquelle un coffre se rejoint à pied depuis une station ou un home, en blocs */
+const val CHEST_WALK = 24.0
 
 private const val HOME_DISTANCE = 10.0
 private const val NEIGHBOUR_DISTANCE = 6.0

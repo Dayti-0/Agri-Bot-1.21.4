@@ -9,6 +9,8 @@ import net.fabricmc.fabric.api.event.player.UseItemCallback
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents
 import net.minecraft.block.Block
 import net.minecraft.block.Blocks
+import net.minecraft.block.ChestBlock
+import net.minecraft.block.enums.ChestType
 import net.minecraft.component.DataComponentTypes
 import net.minecraft.entity.player.PlayerEntity
 import net.minecraft.entity.player.PlayerInventory
@@ -62,7 +64,7 @@ class FarmServer(private val texts: ServerTexts = ServerTexts()) {
     private class Home(val feet: Vec3d, val target: Vec3d)
 
     val stations = LinkedHashMap<String, Station>()
-    private val chests = LinkedHashMap<String, BlockPos>()
+    private val chests = LinkedHashMap<String, List<BlockPos>>()
     private val homes = LinkedHashMap<String, Home>()
 
     /** Laisser voler le joueur : il arrive aux homes en l'air */
@@ -165,17 +167,37 @@ class FarmServer(private val texts: ServerTexts = ServerTexts()) {
 
     private fun show(station: Station) = put(if (station.isPlanted) Blocks.POTTED_FERN else Blocks.FLOWER_POT, station.pot)
 
+    /** Coffre devant lequel mène un home, loin des stations */
     fun addChest(name: String, vararg items: ItemStack) {
         val block = BlockPos(chests.size * 6, GROUND + 1, 203)
         put(Blocks.CHEST, block)
         addHome(name, block.add(0, -1, -2), block, targetHeight = 0.5)
-        chests[name] = block
-        items.forEachIndexed { slot, stack -> chest(name).setStack(slot, stack) }
+        keepChest(name, listOf(block), items)
     }
 
-    private fun chest(name: String) = server.overworld.getBlockEntity(chests.getValue(name)) as Inventory
+    /** Coffre ou tonneau sans home à lui */
+    fun putChest(name: String, block: Block, spot: BlockPos, vararg items: ItemStack) {
+        put(block, spot)
+        keepChest(name, listOf(spot), items)
+    }
 
-    fun countInChest(name: String, vararg items: Item): Int = (0 until 27).map { chest(name).getStack(it) }.filter { it.item in items }.sumOf { it.count }
+    /** Grand coffre, à partir de sa moitié ouest */
+    fun putDoubleChest(name: String, west: BlockPos, vararg items: ItemStack) {
+        put(Blocks.CHEST, west.east())
+        // La première moitié se joint à celle-ci, comme lorsqu'un joueur la pose
+        server.overworld.setBlockState(west, Blocks.CHEST.defaultState.with(ChestBlock.CHEST_TYPE, ChestType.LEFT))
+        keepChest(name, listOf(west, west.east()), items)
+    }
+
+    private fun keepChest(name: String, spots: List<BlockPos>, items: Array<out ItemStack>) {
+        chests[name] = spots
+        items.forEachIndexed { slot, stack -> halves(name).first().setStack(slot, stack) }
+    }
+
+    private fun halves(name: String) = chests.getValue(name).map { server.overworld.getBlockEntity(it) as Inventory }
+
+    fun countInChest(name: String, vararg items: Item): Int =
+        halves(name).flatMap { half -> (0 until half.size()).map(half::getStack) }.filter { it.item in items }.sumOf { it.count }
 
     /** Affaires données au joueur à sa prochaine arrivée sur le serveur de jeu */
     fun give(vararg items: ItemStack) {

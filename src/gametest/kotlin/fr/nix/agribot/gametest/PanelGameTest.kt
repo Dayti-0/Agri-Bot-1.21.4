@@ -1,5 +1,6 @@
 package fr.nix.agribot.gametest
 
+import fr.nix.agribot.core.config.Chest
 import fr.nix.agribot.core.config.Pot
 import fr.nix.agribot.core.config.Settings
 import fr.nix.agribot.core.config.Station
@@ -26,6 +27,7 @@ class PanelGameTest {
         context.scenario("clavier") { context.keyboardIsEnough() }
         context.scenario("stations") { context.stationsAreEdited() }
         context.scenario("plan-des-stations") { context.neighboursAreOnAMap() }
+        context.scenario("coffres") { context.chestsAreEdited() }
         context.scenario("defilement") { context.pageStaysInPlace() }
         context.scenario("statistiques") { context.resetNeedsConfirmation() }
         context.scenario("journal") { context.reportIsCopied() }
@@ -175,6 +177,30 @@ class PanelGameTest {
         onClient { check(it.currentScreen!!.button(tr("agribot.stations.enabled", "verger 5")) != null) { "le plan doit suivre le nouveau nom" } }
         clickOn("descendre la première") { it.button(tr("agribot.stations.down")) }
         checkEquals(listOf(Station("verger", pots = pots), Station("serre")), onClient { settings().stations }, "stations renommées et déplacées")
+    }
+
+    /** Le rôle de chaque coffre voisin se change dans la page Coffres, et un coffre peut être oublié */
+    private fun ClientGameTestContext.chestsAreEdited() {
+        val (first, second) = listOf(Chest("ferme", Spot(0, 64, 0), buckets = true), Chest("serre", Spot(9, 64, 0), seeds = true))
+        onClient { resetMod { it.copy(stations = listOf(Station("serre")), chests = listOf(first, second)) } }
+        fun chests() = onClient { settings().chests }
+        openPanel(Tab.CHESTS)
+        onClient {
+            check(!it.currentScreen!!.button(tr("agribot.chests.find"))!!.active) { "le bot ne peut rien repérer hors du serveur" }
+            checkEquals("serre", it.currentScreen!!.field(tr("agribot.chests.near.home"))!!.text, "home proposé")
+        }
+        // Les boutons du premier coffre, en haut de la page
+        click("agribot.seeds")
+        checkEquals(listOf(first.copy(seeds = true), second), chests(), "premier coffre avec un deuxième rôle")
+        click("agribot.seeds")
+        click("agribot.buckets")
+        checkEquals(listOf(first.copy(buckets = false), second), chests(), "premier coffre sans rôle")
+        takeScreenshot("coffre-sans-role")
+        click("agribot.chests.forget")
+        checkEquals(listOf(second), chests(), "premier coffre oublié")
+        waitTicks(2)
+        click("agribot.chests.forget")
+        checkEquals(emptyList(), chests(), "tous les coffres oubliés")
     }
 
     /** Un clic ne déplace pas la page sous la souris, même s'il la refait ou tombe sur un élément à moitié caché */

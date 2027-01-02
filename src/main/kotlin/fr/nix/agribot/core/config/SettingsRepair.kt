@@ -54,6 +54,13 @@ fun Settings.repaired(repairs: MutableList<String>): Settings {
         repairs.add("stations: ${stations.size} -> ${validStations.size} (vides ou en double)")
     }
 
+    val knownChests = mutableSetOf<Spot>()
+    val validChests = (chests as List<Chest?>).filterNotNull()
+        .map { it.copy(home = (it.home ?: "").trim()) }
+        .filter { it.home.isNotEmpty() && knownChests.add(it.spot) }
+        .take(Settings.MAX_CHESTS)
+    if (validChests.size != chests.size) repairs.add("chests: ${chests.size} -> ${validChests.size} (sans home ou en double)")
+
     val day = 0..(24 * 60 - 1)
     val delay = 0..60_000
     val attempts = 1..100
@@ -67,6 +74,7 @@ fun Settings.repaired(repairs: MutableList<String>): Settings {
         server = server.copy(address = server.address.trim().ifEmpty { default.server.address }),
         crop = CropSettings(plant, boost, water),
         stations = validStations,
+        chests = validChests,
         homes = Homes(homes.buckets.trim(), homes.backup.trim(), homes.seeds.trim(), homes.movement.trim()),
         buckets = buckets.copy(
             target = int("buckets.target", buckets.target, 1..16, default.buckets.target),

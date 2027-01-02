@@ -28,6 +28,7 @@ import net.minecraft.client.gui.widget.ButtonWidget
 import net.minecraft.client.network.ServerInfo
 import net.minecraft.client.option.KeyBinding
 import net.minecraft.client.option.ServerList
+import net.minecraft.component.DataComponentTypes
 import net.minecraft.entity.Entity
 import net.minecraft.entity.decoration.ArmorStandEntity
 import net.minecraft.entity.decoration.InteractionEntity
@@ -276,7 +277,15 @@ class MinecraftGame(private val client: MinecraftClient, private val isPanel: (S
 
         fun ItemStack.toItem(): Item? {
             if (isEmpty) return null
-            return Item(item.shortName, count, maxCount)
+            return Item(item.shortName, count, maxCount, label())
+        }
+
+        /** Nom et description ajoutés par le serveur, sans leurs couleurs */
+        private fun ItemStack.label(): List<String> {
+            val name = get(DataComponentTypes.CUSTOM_NAME)
+                ?: get(DataComponentTypes.ITEM_NAME)?.takeIf { it != item.components.get(DataComponentTypes.ITEM_NAME) }
+            val description = get(DataComponentTypes.LORE)?.lines().orEmpty()
+            return (listOfNotNull(name) + description).map { Formatting.strip(it.string).orEmpty() }
         }
     }
 }

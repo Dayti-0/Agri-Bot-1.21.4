@@ -5,12 +5,11 @@ import fr.nix.agribot.core.game.Spot
 import fr.nix.agribot.core.game.Walk
 import fr.nix.agribot.core.walk.Body
 import fr.nix.agribot.core.walk.PathFinder
+import fr.nix.agribot.core.walk.Target
 import fr.nix.agribot.core.walk.Waypoint
-import fr.nix.agribot.core.walk.aimPoints
-import fr.nix.agribot.core.walk.potCenter
 import kotlin.math.abs
 
-/** Va à pied d'une station à l'autre, avec les mêmes touches que le joueur. */
+/** Va à pied d'une station ou d'un coffre à l'autre, avec les mêmes touches que le joueur. */
 class Walker(private val controls: Controls) {
     private val game get() = controls.game
 
@@ -18,25 +17,28 @@ class Walker(private val controls: Controls) {
     private var before: Position? = null
 
     /**
-     * Se place à portée d'un pot et le regarde. Ne bouge pas s'il y est déjà : dans un petit U, tourner la tête suffit souvent.
+     * Se place à portée d'un pot ou d'un coffre et le regarde : le bot le visera ensuite avant chaque clic.
+     * Ne bouge pas s'il y est déjà : dans un petit U, tourner la tête suffit souvent.
      * @return false si aucun chemin n'y mène
      */
-    suspend fun reach(pot: Spot): Boolean {
-        if (game.terrain.potAt(pot) == null) return false
+    suspend fun reach(target: Target): Boolean {
         controls.waitForPlayer()
         land()
-        // Cases d'où le pot s'est révélé caché, et cases où quelque chose a arrêté le joueur
+        // Cases d'où il s'est révélé caché, et cases où quelque chose a arrêté le joueur
         val useless = mutableSetOf<Spot>()
         val blocked = mutableSetOf<Spot>()
         var goal: Spot? = null
         repeat(MAX_WALKS) {
             controls.waitUntilStill()
             val here = game.position ?: return false
-            val isInReach = isInReach(here, pot, REACH)
-            if (isInReach && controls.aimAt(pot)) return true
-            // Le pot semblait visible du milieu de la case, mais pas de l'endroit exact où le joueur s'est arrêté
+            val isInReach = isInReach(here, target, REACH)
+            if (isInReach && controls.aimAt(target)) {
+                controls.target = target
+                return true
+            }
+            // Il semblait visible du milieu de la case, mais pas de l'endroit exact où le joueur s'est arrêté
             if (isInReach || here.spot == goal) useless.add(here.spot)
-            val path = findPath(here, pot, useless, blocked) ?: return false
+            val path = findPath(here, target, useless, blocked) ?: return false
             follow(path)?.let(blocked::add)
             goal = path.last().place.spot
         }
@@ -54,20 +56,19 @@ class Walker(private val controls: Controls) {
         }
     }
 
-    private suspend fun findPath(from: Position, pot: Spot, useless: Set<Spot>, blocked: Set<Spot>): List<Waypoint>? {
-        val target = pot.potCenter
+    private suspend fun findPath(from: Position, target: Target, useless: Set<Spot>, blocked: Set<Spot>): List<Waypoint>? {
         suspend fun find(overPots: Boolean) = PathFinder(game.terrain, overPots, blocked, rest = controls::nextTick).find(
             start = from,
-            distance = { (it.flatDistanceTo(target) - COMFORTABLE_REACH).coerceAtLeast(0.0) },
-            isArrival = { it.spot !in useless && isInReach(it, pot, COMFORTABLE_REACH) },
+            distance = { place -> (target.aimPoints.minOf { place.flatDistanceTo(it) } - COMFORTABLE_REACH).coerceAtLeast(0.0) },
+            isArrival = { it.spot !in useless && isInReach(it, target, COMFORTABLE_REACH) },
         )
         return find(overPots = false) ?: find(overPots = true)
     }
 
-    /** D'ici, le pot est assez près et bien visible, debout pour l'ouvrir comme accroupi pour semer */
-    private fun isInReach(feet: Position, pot: Spot, reach: Double): Boolean = listOf(Body.EYES, Body.CROUCHED_EYES).all { height ->
+    /** D'ici, il est assez près et bien visible, à chaque hauteur où les yeux du joueur se trouveront */
+    private fun isInReach(feet: Position, target: Target, reach: Double): Boolean = target.heights.all { height ->
         val eyes = feet.up(height)
-        eyes.distanceTo(pot.potCenter) <= reach && pot.aimPoints.any { game.terrain.firstBlock(eyes, it) == pot }
+        target.aimPoints.any { eyes.distanceTo(it) <= reach && game.terrain.firstBlock(eyes, it) in target.spots }
     }
 
     /** Suit un chemin. @return la case où quelque chose arrête le joueur, ou null s'il est arrivé */

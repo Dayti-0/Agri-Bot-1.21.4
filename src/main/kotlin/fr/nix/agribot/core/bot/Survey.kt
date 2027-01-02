@@ -1,46 +1,45 @@
 package fr.nix.agribot.core.bot
 
 import fr.nix.agribot.core.Msg
+import fr.nix.agribot.core.config.ChestsFound
 import fr.nix.agribot.core.config.Settings
 import fr.nix.agribot.core.game.Box
 import fr.nix.agribot.core.game.FlowerPot
 import fr.nix.agribot.core.game.InventorySlots
 import fr.nix.agribot.core.game.Position
 import fr.nix.agribot.core.game.Spot
-import fr.nix.agribot.core.game.emptySlot
 import fr.nix.agribot.core.game.slotOf
 import fr.nix.agribot.core.journal.Journal
 import fr.nix.agribot.core.msg
+import fr.nix.agribot.core.walk.Target
 import fr.nix.agribot.core.walk.neighbours
 import fr.nix.agribot.core.walk.potCenter
 import fr.nix.agribot.core.walk.shortestWalk
 
 /**
- * Stations trouvées autour d'un home.
+ * Ce que le bot a trouvé autour d'un home.
  *
- * @param pots Leurs pots de fleurs, dans l'ordre de visite
+ * @param pots Pots de fleurs des stations, dans l'ordre de visite
  * @param doubles Stations de la liste dont le home mène devant l'un de ces pots
+ * @param chests Coffres posés près des stations
  */
-class Neighbourhood(val home: String, val pots: List<Spot>, val doubles: Map<String, Spot>)
+class Neighbourhood(val home: String, val pots: List<Spot>, val doubles: Map<String, Spot>, val chests: ChestsFound)
 
 /**
- * Repère les stations autour d'un home, pour que le bot les fasse ensuite toutes à pied.
+ * Repère les stations autour d'un home, pour que le bot les fasse ensuite toutes à pied, puis leurs coffres.
  * Il va devant chaque pot de fleurs et clique dessus : seule une station ouvre un menu.
  */
 class Survey(
     private val controls: Controls,
     private val walker: Walker,
+    private val chestFinder: ChestFinder,
     private val journal: Journal,
     private val report: (Msg) -> Unit,
 ) {
     private val game get() = controls.game
 
     suspend fun around(home: String): Neighbourhood {
-        report(msg("agribot.task.teleport", home))
-        // Sinon, une faute dans le nom ferait chercher autour du joueur
-        if (!controls.teleport(home, mustConfirm = true)) throw controls.teleportFailure(home)
-        controls.waitUntilStill()
-        val start = game.position ?: throw controls.teleportFailure(home)
+        val start = arriveAt(home)
         val inFront = controls.potInFront()
 
         val pots = neighbours(start, potsAround(start))
@@ -55,46 +54,59 @@ class Survey(
         if (unreachable.isNotEmpty()) journal.warn("agribot.log.pots_unreachable", home, unreachable.joinToString())
         if (stations.isEmpty()) throw BotFailure(msg("agribot.error.no_station_around", home, pots.size))
         journal.info("agribot.log.survey", home, stations.size, pots.size)
-        return Neighbourhood(home, shortestWalk(start, stations), findDoubles(home, inFront, stations.toSet()))
+        val chests = chestFinder.find(nameOf(home), listOf(start) + stations.map { it.potCenter })
+        return Neighbourhood(home, shortestWalk(start, stations), findDoubles(home, inFront, stations.toSet()), chests)
     }
 
-    /** Le jeu reçoit petit à petit les blocs autour du joueur : attendre que le nombre de pots ne change plus */
+    /** Cherche seulement les coffres, autour d'un home et des stations qu'il dessert déjà. */
+    suspend fun chestsAround(home: String): ChestsFound {
+        val start = arriveAt(home)
+        val stations = controls.settings.stations.find { it.name == nameOf(home) }?.pots.orEmpty()
+        val places = listOf(start) + stations.map { it.spot.potCenter }
+        untilStable { chestFinder.containersNear(places) }
+        return chestFinder.find(nameOf(home), places)
+    }
+
+    private suspend fun arriveAt(home: String): Position {
+        report(msg("agribot.task.teleport", home))
+        // Sinon, une faute dans le nom ferait chercher autour du joueur
+        if (!controls.teleport(home, mustConfirm = true)) throw controls.teleportFailure(home)
+        controls.waitUntilStill()
+        return game.position ?: throw controls.teleportFailure(home)
+    }
+
+    /** Ce home tel qu'il est écrit dans la liste, majuscules comprises */
+    private fun nameOf(home: String) = controls.settings.stations.find { it.name.equals(home, ignoreCase = true) }?.name ?: home
+
     private suspend fun potsAround(center: Position): List<FlowerPot> {
         val zone = Box(center.x - RADIUS, center.y - HEIGHT, center.z - RADIUS, center.x + RADIUS, center.y + HEIGHT, center.z + RADIUS)
-        var pots = game.terrain.potsIn(zone)
-        var unchanged = 0
-        for (look in 1..MAX_LOOKS) {
-            controls.wait(TICKS_BETWEEN_LOOKS)
-            val now = game.terrain.potsIn(zone)
-            unchanged = if (now.size == pots.size) unchanged + 1 else 0
-            pots = now
-            if (pots.isNotEmpty() && unchanged == ENOUGH_LOOKS) break
-        }
-        return pots
+        return untilStable { game.terrain.potsIn(zone) }
     }
 
-    private suspend fun goTo(pot: Spot): Boolean = walker.reach(pot).also { if (it) controls.pot = pot }
+    /** Le jeu reçoit petit à petit les blocs autour du joueur : attendre d'en voir toujours autant */
+    private suspend fun <T> untilStable(look: () -> List<T>): List<T> {
+        var seen = look()
+        var unchanged = 0
+        for (attempt in 1..MAX_LOOKS) {
+            controls.wait(TICKS_BETWEEN_LOOKS)
+            val now = look()
+            unchanged = if (now.size == seen.size) unchanged + 1 else 0
+            seen = now
+            if (seen.isNotEmpty() && unchanged == ENOUGH_LOOKS) break
+        }
+        return seen
+    }
+
+    private suspend fun goTo(pot: Spot): Boolean = game.terrain.potAt(pot) != null && walker.reach(Target.pot(pot))
 
     private suspend fun hasMenu(pot: FlowerPot): Boolean {
-        emptyHand()
+        controls.emptyHand()
         if (controls.openMenu(attempts = 2, settleMs = 0, patience = MENU_TICKS)) {
             controls.closeMenu()
             return true
         }
         putBack(pot)
         return false
-    }
-
-    /** Un seau d'eau arroserait la station, et une fleur resterait dans le premier pot vide */
-    private suspend fun emptyHand() {
-        val inventory = game.inventory
-        val hotbar = InventorySlots.HOTBAR
-        val slot = inventory.emptySlot(hotbar)
-            ?: inventory.slotOf(controls.settings.plant.seed, hotbar)
-            ?: hotbar.firstOrNull { inventory.getOrNull(it)?.isBucket == false }
-            ?: return
-        game.select(slot)
-        controls.wait(Controls.CLICK_TICKS)
     }
 
     /** Dans un pot ordinaire, le clic a retiré la fleur : la remettre */

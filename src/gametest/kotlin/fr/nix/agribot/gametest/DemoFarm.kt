@@ -1,6 +1,7 @@
 package fr.nix.agribot.gametest
 
 import fr.nix.agribot.core.AgriCore
+import fr.nix.agribot.core.config.Chest
 import fr.nix.agribot.core.config.Homes
 import fr.nix.agribot.core.config.Pot
 import fr.nix.agribot.core.config.Secrets
@@ -60,7 +61,8 @@ fun demoFarm(game: Game, isGrowing: Boolean): AgriCore {
     )
 
     val folder = Files.createTempDirectory("agribot-demo")
-    folder.write("settings.json", Settings(stations = stations, homes = Homes("coffre", "coffre2", "graines", "")))
+    val chests = listOf(Chest("ferme", Spot(-2, 64, 1), buckets = true), Chest("ferme", Spot(10, 64, 6), seeds = true), Chest("serre_du_fond", Spot(-1280, -12, 2047)))
+    folder.write("settings.json", Settings(stations = stations, chests = chests, homes = Homes("coffre", "coffre2", "graines", "")))
     folder.write("secrets.json", Secrets(PASSWORD, "cle-api-inventee"))
     folder.write("memory.json", FarmMemory(records))
     folder.write("stats.json", FarmStats(since = ago(40 * 24 * 60), sessions = 134, plants = plants, recent = sessions))

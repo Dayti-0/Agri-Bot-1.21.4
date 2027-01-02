@@ -12,6 +12,7 @@ import fr.nix.agribot.core.journal.Journal
 import fr.nix.agribot.core.msg
 import fr.nix.agribot.core.plant.Plant
 import fr.nix.agribot.core.stats.StatsBook
+import fr.nix.agribot.core.walk.Target
 import java.time.Clock
 import java.time.ZoneId
 
@@ -116,10 +117,10 @@ class StationWork(
         if (!controls.teleport(home, first)) throw controls.teleportFailure(home)
     }
 
-    /** @return false si aucun chemin ne mène au pot */
+    /** @return false si le pot n'est plus là ou si aucun chemin n'y mène */
     private suspend fun walkTo(station: String, pot: Spot): Boolean {
         report(msg("agribot.task.walk", station))
-        return walker.reach(pot).also { if (it) controls.pot = pot }
+        return game.terrain.potAt(pot) != null && walker.reach(Target.pot(pot))
     }
 
     private fun harvested(station: String, visit: Visit, at: Long = clock.millis()) {

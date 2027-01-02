@@ -8,6 +8,7 @@ import fr.nix.agribot.core.journal.Level
 import fr.nix.agribot.game.BackgroundWriter
 import fr.nix.agribot.game.MinecraftGame
 import fr.nix.agribot.game.toSpot
+import fr.nix.agribot.ui.ChestButtons
 import fr.nix.agribot.ui.Hud
 import fr.nix.agribot.ui.Keys
 import fr.nix.agribot.ui.Notices
@@ -60,6 +61,7 @@ object AgriBotClient : ClientModInitializer {
             layers.attachLayerBefore(IdentifiedLayer.CHAT, Identifier.of("agribot", "status")) { context, counter -> hud.render(context, counter.getTickDelta(true)) }
         }
         ScreenButtons(client, core, ::openPanel).register()
+        ChestButtons(client, core).register()
 
         ClientTickEvents.START_CLIENT_TICK.register { game.tick() }
         ClientTickEvents.END_CLIENT_TICK.register {

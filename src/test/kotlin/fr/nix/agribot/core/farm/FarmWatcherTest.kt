@@ -4,6 +4,7 @@ import fr.nix.agribot.core.config.Pot
 import fr.nix.agribot.core.config.Station
 import fr.nix.agribot.core.game.Click
 import fr.nix.agribot.core.game.Items
+import fr.nix.agribot.core.game.Position
 import fr.nix.agribot.core.game.Spot
 import fr.nix.agribot.core.game.slotOf
 import fr.nix.agribot.core.plant.Plants
@@ -166,6 +167,34 @@ class FarmWatcherTest {
         farm.tick(10)
         assertEquals("st2", farm.core.watcher.station) { farm.report() }
     }
+
+    @Test
+    fun `retient le dernier home, et l'endroit ou il mene`() {
+        server.addPlace("Réserve", position = Position(40.5, 64.0, 40.5))
+        assertNull(farm.core.watcher.lastHome)
+        goTo("Réserve")
+        farm.tick(10)
+        assertEquals("Réserve" to Spot(40, 64, 40), lastHome(), farm.report())
+        // Le nom d'une station est repris tel qu'il est écrit dans la liste
+        goTo("ST2")
+        farm.tick(10)
+        assertEquals("st2", farm.core.watcher.lastHome?.name)
+        goTo("inconnu")
+        farm.tick(10)
+        assertEquals("st2", farm.core.watcher.lastHome?.name)
+    }
+
+    @Test
+    fun `un home sur un autre serveur du reseau est retenu une fois le joueur arrive`() {
+        server.addPlace("lointain", position = Position(-60.5, 64.0, 40.5))
+        server.remotePlaces["lointain"] = 10
+        server.command("home lointain")
+        farm.tick(90)
+        assertEquals("lointain" to Spot(-61, 64, 40), lastHome(), farm.report())
+    }
+
+    /** Son nom, et le bloc où il mène : le joueur y tombe d'une poussière en arrivant */
+    private fun lastHome() = farm.core.watcher.lastHome?.let { (name, place) -> name to place.up(0.01).spot }
 
     @Test
     fun `sur un autre serveur, ne regarde rien`() {
