@@ -9,7 +9,7 @@ object TextMatch {
 
     fun normalize(text: String): String {
         val decomposed = Normalizer.normalize(text, Normalizer.Form.NFD)
-        return DIACRITICS.replace(APOSTROPHES.replace(decomposed, "'"), "").lowercase()
+        return DIACRITICS.replace(APOSTROPHES.replace(decomposed, "'"), "").lowercase().replace("œ", "oe")
     }
 
     /**

@@ -51,19 +51,19 @@ enum class ButtonStyle { PRIMARY, NORMAL, DANGER, QUIET }
 
 /**
  * Bouton avec une icône, un texte, ou les deux.
- * @param currentIcon Relue à chaque image, comme le texte : elle peut suivre l'état de ce que le bouton commande
+ * @param currentIcon Relue à chaque image, comme le texte et [currentStyle] : ils peuvent suivre l'état de ce que le bouton commande
  */
 class Button(
     label: () -> String,
     private val currentIcon: () -> Icon?,
-    private val style: ButtonStyle = ButtonStyle.NORMAL,
+    private val currentStyle: () -> ButtonStyle = { ButtonStyle.NORMAL },
     private val iconOnly: Boolean = false,
     enabled: () -> Boolean = { true },
     private val action: () -> Unit,
 ) : Control(label, enabled) {
 
     constructor(label: () -> String, icon: Icon? = null, style: ButtonStyle = ButtonStyle.NORMAL, iconOnly: Boolean = false, enabled: () -> Boolean = { true }, action: () -> Unit) :
-        this(label, { icon }, style, iconOnly, enabled, action)
+        this(label, { icon }, { style }, iconOnly, enabled, action)
 
     init {
         // Un bouton sans texte a besoin d'une explication
@@ -79,6 +79,7 @@ class Button(
     override fun onPress() = action()
 
     override fun draw(p: Painter) {
+        val style = currentStyle()
         val fill = when (style) {
             ButtonStyle.PRIMARY -> if (isLit) Theme.GREEN_FILL_HOVER else Theme.GREEN_FILL
             ButtonStyle.DANGER -> if (isLit) Theme.RED_FILL_HOVER else Theme.RED_FILL

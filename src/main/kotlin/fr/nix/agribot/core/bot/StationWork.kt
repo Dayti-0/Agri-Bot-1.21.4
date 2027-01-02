@@ -6,11 +6,13 @@ import fr.nix.agribot.core.farm.Planner
 import fr.nix.agribot.core.game.Click
 import fr.nix.agribot.core.game.InventorySlots
 import fr.nix.agribot.core.game.Items
+import fr.nix.agribot.core.game.Spot
 import fr.nix.agribot.core.game.slotOf
 import fr.nix.agribot.core.journal.Journal
 import fr.nix.agribot.core.msg
 import fr.nix.agribot.core.plant.Plant
 import fr.nix.agribot.core.stats.StatsBook
+import fr.nix.agribot.core.walk.Target
 import java.time.Clock
 import java.time.ZoneId
 
@@ -43,6 +45,7 @@ private enum class Crop {
 /** Travail sur une station : récolter, planter, arroser. */
 class StationWork(
     private val controls: Controls,
+    private val walker: Walker,
     private val buckets: Buckets,
     private val seeds: Seeds,
     private val ledger: FarmLedger,
@@ -68,11 +71,13 @@ class StationWork(
         controls.wait(2)
 
         report(msg("agribot.task.harvest", station))
-        if (!controls.openMenu(controls.settings.limits.menuAttempts, extraSettleMs = if (first) FIRST_MENU_EXTRA_MS else 0)) {
+        val settle = controls.settings.timings.menuSettleMs + if (first) FIRST_MENU_EXTRA_MS else 0
+        if (!controls.openMenu(controls.settings.limits.menuAttempts, settle)) {
             throw StationFailure(msg("agribot.error.station_menu", station))
         }
         val crop = collect()
         controls.closeMenu()
+        if (crop == Crop.HARVESTED || crop == Crop.UNSURE) confirmSowing(plant, station)
         if (crop == Crop.HARVESTED) harvested(station, visit)
         val unanswered = ledger.station(station).sowingAt
         sow(plant, station, crop, visit)
@@ -94,14 +99,28 @@ class StationWork(
         if (!visit.watered) ledger.failed(station)
     }
 
+    /** Se place devant la station : à son home, ou à pied quand plusieurs stations partagent le même */
     private suspend fun arrive(station: String, first: Boolean) {
-        report(msg("agribot.task.teleport", station))
-        if (controls.teleport(station, first)) return
-        val answer = controls.signals.recentMessages.lastOrNull()
-        throw StationFailure(
-            if (answer == null) msg("agribot.error.teleport", station)
-            else msg("agribot.error.teleport_refused", station, answer)
-        )
+        val stop = controls.settings.stop(station)
+        val pot = stop.pot ?: return teleport(stop.home, first)
+        // Encore là depuis la station voisine : pas besoin de repasser par le home
+        if (controls.home == stop.home && walkTo(station, pot)) return
+
+        teleport(stop.home, first)
+        // Le jeu reçoit encore les blocs autour du joueur
+        if (!controls.waitUntil(LOADING_TICKS) { game.terrain.potAt(pot) != null }) throw StationFailure(msg("agribot.error.pot_gone", station))
+        if (!walkTo(station, pot)) throw StationFailure(msg("agribot.error.pot_unreachable", station))
+    }
+
+    private suspend fun teleport(home: String, first: Boolean) {
+        report(msg("agribot.task.teleport", home))
+        if (!controls.teleport(home, first)) throw controls.teleportFailure(home)
+    }
+
+    /** @return false si le pot n'est plus là ou si aucun chemin n'y mène */
+    private suspend fun walkTo(station: String, pot: Spot): Boolean {
+        report(msg("agribot.task.walk", station))
+        return game.terrain.potAt(pot) != null && walker.reach(Target.pot(pot))
     }
 
     private fun harvested(station: String, visit: Visit, at: Long = clock.millis()) {
@@ -115,6 +134,14 @@ class StationWork(
         stats.planted(plant)
         ledger.planted(station, plant.id, at)
         visit.planted = plant
+    }
+
+    /** Des fruits prouvent que le dernier semis, resté sans réponse à cause d'une coupure, avait réussi */
+    private fun confirmSowing(plant: Plant, station: String) {
+        val record = ledger.station(station)
+        if (record.sowingAt == 0L || record.isPlanted) return
+        stats.planted(plant)
+        ledger.planted(station, plant.id, record.sowingAt)
     }
 
     /** Clique sur la récolte, s'il y en a une, jusqu'à ce qu'elle disparaisse du menu ouvert */
@@ -148,7 +175,7 @@ class StationWork(
             try {
                 crouch()
                 if (crop != Crop.GROWING) ledger.sowing(station)
-                game.useItem()
+                controls.useItem()
                 controls.wait(4)
             } finally {
                 game.sneak(false)
@@ -242,26 +269,31 @@ class StationWork(
         game.select(slot)
         controls.wait(Controls.CLICK_TICKS)
         val before = buckets.waterInHotbar()
-        game.useItem()
+        controls.useItem()
         controls.waitUntil(5 * TICKS_PER_SECOND) { buckets.waterInHotbar() < before || controls.signals.stationFull || game.menu != null }
         // Le jeu vide le seau sans attendre le serveur, qui le remplit à nouveau s'il refuse
         controls.waitMs(controls.settings.timings.betweenBucketsMs)
         return buckets.waterInHotbar() < before
     }
 
-    /** Verse dans la dernière station l'eau qui reste, sauf si elle est déjà pleine. */
+    /** Verse dans la dernière station l'eau qui reste, sauf si elle est déjà pleine ou si le bot n'y est plus. */
     suspend fun pourLeftovers() {
         if (game.menu != null) controls.closeMenu()
-        repeat(MAX_USELESS_POURS) {
-            while (true) {
-                if (controls.signals.stationFull || buckets.waterInHotbar() == 0) return
-                if (!pourOneBucket()) break
+        try {
+            repeat(MAX_USELESS_POURS) {
+                while (true) {
+                    if (controls.home == null || controls.signals.stationFull || buckets.waterInHotbar() == 0) return
+                    if (!pourOneBucket()) break
+                }
             }
+        } catch (_: StationFailure) {
+            // Tant pis pour ce reste d'eau : la station a déjà reçu ce qu'il lui faut
         }
     }
 
     private companion object {
         const val FIRST_MENU_EXTRA_MS = 2000
+        const val LOADING_TICKS = 5 * TICKS_PER_SECOND
         const val MAX_CROUCH_CHECKS = 25
         const val MAX_MENUS = 10
         const val MAX_USELESS_POURS = 5

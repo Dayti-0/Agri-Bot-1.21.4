@@ -1,6 +1,7 @@
 package fr.nix.agribot.core.bot
 
 import fr.nix.agribot.core.Msg
+import fr.nix.agribot.core.config.Depot
 import fr.nix.agribot.core.game.Click
 import fr.nix.agribot.core.game.InventorySlots
 import fr.nix.agribot.core.game.Item
@@ -18,6 +19,7 @@ import java.time.ZoneId
 /** Seaux du joueur : nombre à garder, échanges avec les coffres, remplissage avec /eau. */
 class Buckets(
     private val controls: Controls,
+    private val chests: ChestVisits,
     private val journal: Journal,
     private val zone: ZoneId,
     private val report: (Msg) -> Unit,
@@ -39,37 +41,38 @@ class Buckets(
         val settings = controls.settings
         val single = settings.singleBucketWindow.currentAt(now, zone) != null
         val wanted = if (single) 1 else settings.buckets.target
-        val chests = listOf(settings.homes.buckets, settings.homes.backup).filter { it.isNotBlank() }
 
-        val extra = count() - wanted
-        if (extra > 0 && chests.isNotEmpty()) {
-            // Les seaux du matin reviendront plus tard ; les autres sont vraiment en trop
-            deposit(if (single) chests.first() else chests.last(), extra)
+        for (depot in settings.depotsForExtraBuckets(untilLater = single)) {
+            val extra = count() - wanted
+            if (extra > 0) deposit(depot, extra)
         }
-        for (home in chests) {
+        for (depot in settings.bucketDepots) {
             val missing = wanted - count()
-            if (missing > 0) take(home, missing)
+            if (missing > 0) take(depot, missing)
         }
         val missing = wanted - count()
         if (missing > 0) journal.warn("agribot.log.buckets_missing", missing, wanted)
+        if (missing < 0 && single) journal.warn("agribot.log.buckets_left", -missing)
     }
 
-    suspend fun deposit(home: String, amount: Int) = atChest(home, msg("agribot.task.deposit_buckets", amount)) { menu ->
+    private suspend fun deposit(depot: Depot, amount: Int) = atChest(depot, msg("agribot.task.deposit_buckets", amount)) { menu ->
         val mine = menu.slots.drop(menu.chestSize).stacks(offset = menu.chestSize)
         val plan = planMove(mine, amount)
         plan.whole.forEach { controls.click(it, Click.SHIFT) }
         plan.partial?.let { (source, count) ->
-            // Toujours la même case, vide au départ : seaux pleins et vides ne s'empilent pas ensemble
+            // Toujours la même case, vide au départ : seaux pleins et vides ne s'empilent pas ensemble.
+            // Dans un coffre sans case vide, d'autres seaux ont peut-être encore de la place.
             val target = controls.chestMenu()?.chest?.emptySlot()
-            if (target != null) split(source, count) { target }
+            split(source, count) { target ?: controls.chestMenu()?.let { placeForHeldBucket(it, it.chest.indices) } }
         }
     }
 
-    suspend fun take(home: String, amount: Int) = atChest(home, msg("agribot.task.take_buckets", amount)) { menu ->
+    private suspend fun take(depot: Depot, amount: Int) = atChest(depot, msg("agribot.task.take_buckets", amount)) { menu ->
         val plan = planMove(menu.chest.stacks(offset = 0), amount)
         plan.whole.forEach { controls.click(it, Click.SHIFT) }
         plan.partial?.let { (source, count) ->
-            split(source, count) { controls.chestMenu()?.let(::placeForHeldBucket) }
+            // Dans la barre d'objets si possible
+            split(source, count) { controls.chestMenu()?.let { menu -> placeForHeldBucket(menu, (InventorySlots.HOTBAR + InventorySlots.MAIN).map(menu::slotOfInventory)) } }
         }
     }
 
@@ -80,10 +83,9 @@ class Buckets(
         controls.click(source, Click.LEFT)
     }
 
-    /** Case du joueur où poser le seau tenu par le curseur, dans la barre d'objets si possible */
-    private fun placeForHeldBucket(menu: Menu): Int? {
+    /** Case où poser le seau tenu par le curseur : avec ses semblables, sinon une case vide */
+    private fun placeForHeldBucket(menu: Menu, slots: Iterable<Int>): Int? {
         val held = menu.cursor ?: return null
-        val slots = (InventorySlots.HOTBAR + InventorySlots.MAIN).map(menu::slotOfInventory)
         return slots.firstOrNull { slot -> menu.slots[slot].let { it != null && it.id == held.id && it.count < it.maxCount } }
             ?: slots.firstOrNull { menu.slots[it] == null }
     }
@@ -91,18 +93,17 @@ class Buckets(
     private fun List<Item?>.stacks(offset: Int): List<SlotStack> =
         withIndex().mapNotNull { (index, item) -> item?.takeIf { it.isBucket }?.let { SlotStack(offset + index, it.count) } }
 
-    private suspend fun atChest(home: String, task: Msg, exchange: suspend (Menu) -> Unit) {
+    private suspend fun atChest(depot: Depot, task: Msg, exchange: suspend (Menu) -> Unit) {
         report(task)
         val before = count()
-        val arrived = controls.teleport(home)
-        val menu = if (arrived && controls.openMenu(controls.settings.limits.chestAttempts)) controls.chestMenu() else null
+        val menu = if (chests.open(depot)) controls.chestMenu() else null
         if (menu == null) {
-            journal.warn("agribot.log.chest_unreachable", home)
+            journal.warn("agribot.log.chest_unreachable", depot.name)
             return
         }
         exchange(menu)
         controls.closeMenu(pauseMs = 500)
-        journal.info("agribot.log.buckets_moved", home, before, count())
+        journal.info("agribot.log.buckets_moved", depot.name, before, count())
     }
 
     /**

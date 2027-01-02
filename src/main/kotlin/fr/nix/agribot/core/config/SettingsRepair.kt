@@ -1,5 +1,6 @@
 package fr.nix.agribot.core.config
 
+import fr.nix.agribot.core.game.Spot
 import fr.nix.agribot.core.plant.PlantPrice
 import fr.nix.agribot.core.plant.Plants
 
@@ -42,14 +43,23 @@ fun Settings.repaired(repairs: MutableList<String>): Settings {
         nearest
     }
 
+    val knownPots = mutableSetOf<Spot>()
     val validStations = (stations as List<Station?>).filterNotNull()
-        .map { if (it.name == null) Station("", it.enabled) else it.copy(name = it.name.trim()) }
+        .map { Station((it.name ?: "").trim(), it.enabled, (it.pots as List<Pot?>?).orEmpty().filterNotNull()) }
         .filter { it.name.isNotEmpty() }
         .distinctBy { it.name.lowercase() }
         .take(Settings.MAX_STATIONS)
+        .map { station -> station.copy(pots = station.pots.take(Settings.MAX_POTS).filter { knownPots.add(it.spot) }) }
     if (validStations.size != stations.size) {
         repairs.add("stations: ${stations.size} -> ${validStations.size} (vides ou en double)")
     }
+
+    val knownChests = mutableSetOf<Spot>()
+    val validChests = (chests as List<Chest?>).filterNotNull()
+        .map { it.copy(home = (it.home ?: "").trim()) }
+        .filter { it.home.isNotEmpty() && knownChests.add(it.spot) }
+        .take(Settings.MAX_CHESTS)
+    if (validChests.size != chests.size) repairs.add("chests: ${chests.size} -> ${validChests.size} (sans home ou en double)")
 
     val day = 0..(24 * 60 - 1)
     val delay = 0..60_000
@@ -64,6 +74,7 @@ fun Settings.repaired(repairs: MutableList<String>): Settings {
         server = server.copy(address = server.address.trim().ifEmpty { default.server.address }),
         crop = CropSettings(plant, boost, water),
         stations = validStations,
+        chests = validChests,
         homes = Homes(homes.buckets.trim(), homes.backup.trim(), homes.seeds.trim(), homes.movement.trim()),
         buckets = buckets.copy(
             target = int("buckets.target", buckets.target, 1..16, default.buckets.target),

@@ -1,7 +1,10 @@
 package fr.nix.agribot.core.game
 
-/** Une pile d'objets. [id] est l'identifiant Minecraft, sans « minecraft: ». */
-data class Item(val id: String, val count: Int = 1, val maxCount: Int = 64) {
+/**
+ * Une pile d'objets. [id] est l'identifiant Minecraft, sans « minecraft: ».
+ * @param label Ce que le serveur a écrit dessus : son nom, puis les lignes de sa description. Vide pour un objet ordinaire.
+ */
+data class Item(val id: String, val count: Int = 1, val maxCount: Int = 64, val label: List<String> = emptyList()) {
     val isBucket: Boolean get() = id == Items.BUCKET || id == Items.WATER_BUCKET
 }
 
@@ -38,6 +41,9 @@ object InventorySlots {
 
 /** Première case qui contient cet objet, ou null */
 fun List<Item?>.slotOf(id: String, slots: IntRange = indices): Int? = slots.firstOrNull { getOrNull(it)?.id == id }
+
+/** Première case dont l'objet convient, ou null */
+inline fun List<Item?>.slotOf(slots: IntProgression = indices, wanted: (Item) -> Boolean): Int? = slots.firstOrNull { slot -> getOrNull(slot)?.let(wanted) == true }
 
 /** Première case vide, ou null */
 fun List<Item?>.emptySlot(slots: IntProgression = indices): Int? = slots.firstOrNull { it in indices && this[it] == null }

@@ -3,6 +3,7 @@ package fr.nix.agribot.core.bot
 import fr.nix.agribot.core.Msg
 import fr.nix.agribot.core.NoticeKind
 import fr.nix.agribot.core.Notifier
+import fr.nix.agribot.core.config.ChestsFound
 import fr.nix.agribot.core.config.Secrets
 import fr.nix.agribot.core.config.Settings
 import fr.nix.agribot.core.config.findProblems
@@ -16,6 +17,7 @@ import fr.nix.agribot.core.game.Link
 import fr.nix.agribot.core.journal.Journal
 import fr.nix.agribot.core.msg
 import fr.nix.agribot.core.server.DisconnectCause
+import fr.nix.agribot.core.server.Identification
 import fr.nix.agribot.core.server.ServerSignals
 import fr.nix.agribot.core.stats.SessionSummary
 import fr.nix.agribot.core.stats.StatsBook
@@ -38,11 +40,13 @@ enum class Phase {
     PAUSED,
 }
 
-/** Suit les arrivées et les départs du bot sur le serveur de jeu. */
+/** Suit les arrivées et les départs du bot sur le serveur de jeu, et ce qu'il y découvre. */
 interface BotListener {
     fun onConnecting() {}
     fun onArrived() {}
     fun onLeft() {}
+    fun onStationsFound(found: Neighbourhood) {}
+    fun onChestsFound(found: ChestsFound) {}
 }
 
 /**
@@ -58,6 +62,7 @@ class FarmBot(
     private val settings: () -> Settings,
     private val secrets: () -> Secrets,
     signals: ServerSignals,
+    identification: Identification,
     private val ledger: FarmLedger,
     private val stats: StatsBook,
     private val planner: Planner,
@@ -69,10 +74,13 @@ class FarmBot(
 ) {
     private val script = TickScript()
     private val controls = Controls(script, game, settings, signals)
-    private val buckets = Buckets(controls, journal, zone, ::report)
-    private val seeds = Seeds(controls, journal, ::report)
-    private val stationWork = StationWork(controls, buckets, seeds, ledger, stats, planner, journal, clock, zone, ::report)
-    private val joiner = ServerJoiner(controls, secrets, journal, ::report, ::onCaptcha)
+    private val walker = Walker(controls)
+    private val chestVisits = ChestVisits(controls, walker)
+    private val buckets = Buckets(controls, chestVisits, journal, zone, ::report)
+    private val seeds = Seeds(controls, chestVisits, journal, ::report)
+    private val stationWork = StationWork(controls, walker, buckets, seeds, ledger, stats, planner, journal, clock, zone, ::report)
+    private val survey = Survey(controls, walker, ChestFinder(controls, chestVisits, journal, ::report), journal, ::report)
+    private val joiner = ServerJoiner(controls, identification, secrets, journal, ::report, ::onCaptcha)
 
     var phase = Phase.STOPPED
         private set
@@ -218,11 +226,21 @@ class FarmBot(
             ManualAction.AdjustBuckets -> buckets.prepare(clock.instant())
             ManualAction.FillBuckets -> if (!buckets.refill()) throw BotFailure(msg("agribot.error.no_empty_bucket"))
             ManualAction.FetchSeeds -> {
-                val home = settings().homes.seeds
-                if (home.isBlank()) throw BotFailure(msg("agribot.error.no_seed_chest"))
-                seeds.fetch(home, settings().plant)
+                if (settings().seedDepots.isEmpty()) throw BotFailure(msg("agribot.error.no_seed_chest"))
+                seeds.fetch(settings().plant)
             }
             is ManualAction.VisitStation -> stationWork.harvest(action.station, first = true)
+            is ManualAction.FindStations -> {
+                val found = survey.around(action.home)
+                listener.onStationsFound(found)
+                notifier.notify(NoticeKind.SUCCESS, action.title, msg("agribot.notice.stations_found.text", found.pots.size, found.chests.count), callPlayer = false)
+            }
+            is ManualAction.FindChests -> {
+                val found = survey.chestsAround(action.home)
+                listener.onChestsFound(found)
+                if (found.count == 0) throw BotFailure(msg("agribot.error.no_chest_around", action.home))
+                notifier.notify(NoticeKind.SUCCESS, action.title, msg("agribot.notice.chests_found.text", found.count), callPlayer = false)
+            }
         }
         null
     } catch (e: Interruption) {
@@ -406,7 +424,8 @@ class FarmBot(
             if (session.cameTooEarly) return comeBackLater(session)
             controls.waitMs(settings().timings.betweenStationsMs)
         }
-        if (session.work == Work.HARVEST) stationWork.pourLeftovers()
+        // Sans aucune visite réussie, le bot est peut-être encore devant un coffre
+        if (session.work == Work.HARVEST && !first) stationWork.pourLeftovers()
         finish(session)
     }
 
@@ -438,6 +457,8 @@ class FarmBot(
      */
     private fun stationFailed(session: Session, station: String, cause: Msg) {
         controls.releaseHands()
+        // Quelle qu'en soit la raison, repartir du home a plus de chances de marcher
+        controls.forgetHome()
         stationFailures++
         val limit = settings().limits.stationFailures
         journal.warn("agribot.log.station_failed", station, stationFailures, limit, cause)
@@ -636,4 +657,10 @@ sealed class ManualAction(val title: Msg) {
     data object FillBuckets : ManualAction(msg("agribot.action.fill_buckets"))
     data object FetchSeeds : ManualAction(msg("agribot.action.fetch_seeds"))
     data class VisitStation(val station: String) : ManualAction(msg("agribot.action.visit_station", station))
+
+    /** Repérer les stations autour d'un home, pour les faire toutes à pied, et leurs coffres */
+    data class FindStations(val home: String) : ManualAction(msg("agribot.action.find_stations", home))
+
+    /** Repérer seulement les coffres autour d'un home et de ses stations */
+    data class FindChests(val home: String) : ManualAction(msg("agribot.action.find_chests", home))
 }

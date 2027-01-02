@@ -114,25 +114,45 @@ fun Screen.button(label: String): ClickableWidget? = widgets().find { it !is Tex
 
 fun Screen.field(label: String): TextFieldWidget? = widgets().filterIsInstance<TextFieldWidget>().find { it.message.string == label }
 
+/** Ce qui est visible dans la zone qui défile, même en partie */
+fun Screen.shownWidgets(): List<ClickableWidget> {
+    val area = scrollArea() ?: return emptyList()
+    val view = area.getNavigationFocus()
+    return widgets().filter { it in area.children() && it.bottom > view.top + 2 && it.y < view.bottom - 2 }
+}
+
+/** Élément actif de la zone qui défile */
+fun Screen.focusedWidget(): ClickableWidget? = scrollArea()?.focused as? ClickableWidget
+
 /** Clique avec la souris sur le bouton qui porte ce texte */
 fun ClientGameTestContext.click(key: String) = clickOn(key) { it.button(tr(key)) }
 
+private fun MinecraftClient.find(what: String, find: (Screen) -> ClickableWidget?): Pair<Screen, ClickableWidget> {
+    val screen = currentScreen ?: throw AssertionError("$what : aucun écran ouvert")
+    return screen to (find(screen) ?: throw AssertionError("$what absent de ${screen.widgets().map { it.message.string }}"))
+}
+
 /** Clique avec la souris au milieu d'un élément, en le faisant défiler jusqu'à l'écran s'il le faut */
 fun ClientGameTestContext.clickOn(what: String, find: (Screen) -> ClickableWidget?) {
-    fun find(client: MinecraftClient): Pair<Screen, ClickableWidget> {
-        val screen = client.currentScreen ?: throw AssertionError("$what : aucun écran ouvert")
-        return screen to (find(screen) ?: throw AssertionError("$what absent de ${screen.widgets().map { it.message.string }}"))
-    }
     onClient { client ->
-        val (screen, widget) = find(client)
+        val (screen, widget) = client.find(what, find)
         val area = screen.scrollArea()?.takeIf { widget in it.children() } ?: return@onClient
         area.position += widget.y - area.getNavigationFocus().top - 30
     }
     waitTicks(2)
+    clickInPlace(what, find)
+}
+
+/** Clique au milieu de ce qu'on voit d'un élément, sans faire défiler la page */
+fun ClientGameTestContext.clickInPlace(what: String, find: (Screen) -> ClickableWidget?) {
     val (x, y) = onClient { client ->
-        val (_, widget) = find(client)
+        val (screen, widget) = client.find(what, find)
+        val view = screen.scrollArea()?.takeIf { widget in it.children() }?.getNavigationFocus()
+        val top = maxOf(widget.y, view?.top ?: 0)
+        val bottom = minOf(widget.bottom, view?.bottom ?: screen.height)
+        check(bottom > top) { "$what est hors de vue" }
         val scale = client.window.scaleFactor
-        (widget.x + widget.width / 2) * scale to (widget.y + widget.height / 2) * scale
+        (widget.x + widget.width / 2) * scale to (top + bottom) / 2 * scale
     }
     input.setCursorPos(x, y)
     waitTick()
@@ -140,9 +160,9 @@ fun ClientGameTestContext.clickOn(what: String, find: (Screen) -> ClickableWidge
     waitTicks(2)
 }
 
-/** Remplace le contenu d'un champ, au clavier */
-fun ClientGameTestContext.type(key: String, text: String) {
-    clickOn(key) { it.field(tr(key)) }
+/** Remplace le contenu d'un champ, au clavier. @param args Valeurs du texte qui nomme le champ */
+fun ClientGameTestContext.type(key: String, text: String, vararg args: Any) {
+    clickOn(key) { it.field(tr(key, *args)) }
     input.holdControl()
     input.pressKey(GLFW.GLFW_KEY_A)
     input.releaseControl()

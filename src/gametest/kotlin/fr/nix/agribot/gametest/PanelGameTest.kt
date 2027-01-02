@@ -1,7 +1,10 @@
 package fr.nix.agribot.gametest
 
+import fr.nix.agribot.core.config.Chest
+import fr.nix.agribot.core.config.Pot
 import fr.nix.agribot.core.config.Settings
 import fr.nix.agribot.core.config.Station
+import fr.nix.agribot.core.game.Spot
 import fr.nix.agribot.ui.kit.tr
 import fr.nix.agribot.ui.panel.AgriScreen
 import fr.nix.agribot.ui.panel.Tab
@@ -23,6 +26,9 @@ class PanelGameTest {
         context.scenario("saisie") { context.typedTextIsSaved() }
         context.scenario("clavier") { context.keyboardIsEnough() }
         context.scenario("stations") { context.stationsAreEdited() }
+        context.scenario("plan-des-stations") { context.neighboursAreOnAMap() }
+        context.scenario("coffres") { context.chestsAreEdited() }
+        context.scenario("defilement") { context.pageStaysInPlace() }
         context.scenario("statistiques") { context.resetNeedsConfirmation() }
         context.scenario("journal") { context.reportIsCopied() }
         context.scenario("liste-des-serveurs") { context.buttonsInServerList() }
@@ -58,7 +64,6 @@ class PanelGameTest {
 
     /** @return false si la page est déjà en bas */
     private fun ClientGameTestContext.scrollOnePage(): Boolean {
-        fun position() = onClient { it.currentScreen!!.scrollArea()!!.position }
         val before = position()
         onClient { client -> client.currentScreen!!.scrollArea()!!.let { it.position += it.getNavigationFocus().height() - 20 } }
         waitTicks(2)
@@ -149,6 +154,133 @@ class PanelGameTest {
         clickOn("descendre la première") { it.button(tr("agribot.stations.down")) }
         clickOn("supprimer la première") { it.button(tr("agribot.stations.remove")) }
         checkEquals(listOf("serre", "station2", "station3"), names(), "stations après déplacement et suppression")
+    }
+
+    /** Un clic sur le plan saute une station, un autre la remet. Le groupe garde ses pots quand la liste change. */
+    private fun ClientGameTestContext.neighboursAreOnAMap() {
+        val pots = listOf(Spot(0, 64, 0), Spot(0, 64, 2), Spot(2, 64, 4), Spot(4, 64, 2), Spot(4, 64, 0)).map { Pot(it) }
+        onClient { resetMod { it.copy(stations = listOf(Station("serre"), Station("ferme", pots = pots))) } }
+        fun stops() = onClient { settings().activeStations }
+        fun clickThird() = clickOn("troisième station du plan") { it.button(tr("agribot.stations.enabled", "ferme 3")) }
+
+        openPanel(Tab.STATIONS)
+        onClient { check(!it.currentScreen!!.button(tr("agribot.stations.find"))!!.active) { "le bot ne peut rien repérer hors du serveur" } }
+        clickThird()
+        checkEquals(listOf("serre", "ferme 1", "ferme 2", "ferme 4", "ferme 5"), stops(), "stations après un clic sur le plan")
+        takeScreenshot("station-sautee")
+        clickThird()
+        checkEquals(listOf("serre") + (1..5).map { "ferme $it" }, stops(), "stations après un autre clic")
+
+        type("agribot.stations.name", "verger", 2)
+        input.pressKey(GLFW.GLFW_KEY_ENTER)
+        waitTicks(2)
+        onClient { check(it.currentScreen!!.button(tr("agribot.stations.enabled", "verger 5")) != null) { "le plan doit suivre le nouveau nom" } }
+        clickOn("descendre la première") { it.button(tr("agribot.stations.down")) }
+        checkEquals(listOf(Station("verger", pots = pots), Station("serre")), onClient { settings().stations }, "stations renommées et déplacées")
+    }
+
+    /** Le rôle de chaque coffre voisin se change dans la page Coffres, et un coffre peut être oublié */
+    private fun ClientGameTestContext.chestsAreEdited() {
+        val (first, second) = listOf(Chest("ferme", Spot(0, 64, 0), buckets = true), Chest("serre", Spot(9, 64, 0), seeds = true))
+        onClient { resetMod { it.copy(stations = listOf(Station("serre")), chests = listOf(first, second)) } }
+        fun chests() = onClient { settings().chests }
+        openPanel(Tab.CHESTS)
+        onClient {
+            check(!it.currentScreen!!.button(tr("agribot.chests.find"))!!.active) { "le bot ne peut rien repérer hors du serveur" }
+            checkEquals("serre", it.currentScreen!!.field(tr("agribot.chests.near.home"))!!.text, "home proposé")
+        }
+        // Les boutons du premier coffre, en haut de la page
+        click("agribot.seeds")
+        checkEquals(listOf(first.copy(seeds = true), second), chests(), "premier coffre avec un deuxième rôle")
+        click("agribot.seeds")
+        click("agribot.buckets")
+        checkEquals(listOf(first.copy(buckets = false), second), chests(), "premier coffre sans rôle")
+        takeScreenshot("coffre-sans-role")
+        click("agribot.chests.forget")
+        checkEquals(listOf(second), chests(), "premier coffre oublié")
+        waitTicks(2)
+        click("agribot.chests.forget")
+        checkEquals(emptyList(), chests(), "tous les coffres oubliés")
+    }
+
+    /** Un clic ne déplace pas la page sous la souris, même s'il la refait ou tombe sur un élément à moitié caché */
+    private fun ClientGameTestContext.pageStaysInPlace() {
+        onClient { resetMod { it.copy(stations = (1..20).map { number -> Station("station$number") }) } }
+        val plants = onClient { settings().plantBook.plants.map { it.name } }
+
+        openPanel(Tab.CROP)
+        scrollWithWheel(-30.0)
+        val shown = onClient { client -> client.currentScreen!!.shownWidgets().map { it.message.string }.filter { it in plants } }
+        check(shown.size > 6) { "la liste des plantes doit être à l'écran : $shown" }
+        for (name in shown) {
+            val place = placeOf(name)
+            clickInPlace(name) { it.button(name) }
+            waitTicks(4)
+            checkEquals(name, onClient { settings().plant.name }, "plante choisie")
+            checkEquals(place, placeOf(name), "place de « $name » après le clic")
+        }
+        takeScreenshot("plante-choisie-en-bas")
+
+        openPanel(Tab.STATIONS)
+        scrollWithWheel(-6.0)
+        val before = position()
+        clickInPlace("descendre") { screen -> screen.shownWidgets().find { it.message.string == tr("agribot.stations.down") } }
+        waitTicks(4)
+        checkEquals(before, position(), "défilement après avoir descendu une station")
+
+        // Le bouton dépasse en bas de la page : la ligne ajoutée doit apparaître en entier, prête à être nommée
+        onClient { client ->
+            val screen = client.currentScreen!!
+            screen.scrollArea()!!.let { it.position += screen.button(tr("agribot.stations.add"))!!.bottom - it.getNavigationFocus().bottom - 8 }
+        }
+        waitTicks(2)
+        clickInPlace("ajouter") { it.button(tr("agribot.stations.add")) }
+        waitTicks(4)
+        checkFocusIsShown("après « Ajouter une station »")
+        input.typeChars("serre")
+        input.pressKey(GLFW.GLFW_KEY_ENTER)
+        checkEquals("serre", onClient { settings().stations.last().name }, "station ajoutée au bas de la page")
+
+        // Au clavier, la page suit l'élément choisi
+        openPanel(Tab.CROP)
+        clickInPlace("boost") { it.field(tr("agribot.crop.boost")) }
+        repeat(20) {
+            input.pressKey(GLFW.GLFW_KEY_TAB)
+            waitTicks(4)
+            checkFocusIsShown("après Tab, ${it + 1} fois")
+        }
+        waitTicks(10)
+        val chosen = onClient { it.currentScreen!!.focusedWidget()!!.message.string }
+        val place = placeOf(chosen)
+        input.pressKey(GLFW.GLFW_KEY_ENTER)
+        waitTicks(4)
+        checkEquals(chosen, onClient { settings().plant.name }, "plante choisie avec Entrée")
+        checkEquals(chosen, onClient { it.currentScreen!!.focusedWidget()?.message?.string }, "élément actif après Entrée")
+        checkEquals(place, placeOf(chosen), "place de « $chosen » après Entrée")
+    }
+
+    private fun ClientGameTestContext.position() = onClient { it.currentScreen!!.scrollArea()!!.position }
+
+    private fun ClientGameTestContext.placeOf(label: String) = onClient { it.currentScreen!!.button(label)!!.y }
+
+    private fun ClientGameTestContext.scrollWithWheel(amount: Double) {
+        val (x, y) = onClient { client ->
+            val view = client.currentScreen!!.scrollArea()!!.getNavigationFocus()
+            val scale = client.window.scaleFactor
+            (view.left + view.width() / 2) * scale to (view.top + view.height() / 2) * scale
+        }
+        input.setCursorPos(x, y)
+        input.scroll(amount)
+        // Le défilement est progressif
+        waitTicks(10)
+        check(position() > 0) { "la molette doit faire défiler la page" }
+    }
+
+    private fun ClientGameTestContext.checkFocusIsShown(moment: String) = onClient { client ->
+        val screen = client.currentScreen!!
+        val widget = screen.focusedWidget() ?: throw AssertionError("rien n'est actif dans la page $moment")
+        val view = screen.scrollArea()!!.getNavigationFocus()
+        check(widget.y >= view.top && widget.bottom <= view.bottom) { "« ${widget.message.string} » n'est pas montré en entier $moment" }
     }
 
     private fun ClientGameTestContext.resetNeedsConfirmation() {

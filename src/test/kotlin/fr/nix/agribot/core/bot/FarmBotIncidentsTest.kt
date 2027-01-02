@@ -63,6 +63,23 @@ class FarmBotIncidentsTest {
     }
 
     @Test
+    fun `un semis cache par une coupure est compte meme si la station ne repond plus jusqu'a la recolte`() {
+        val farm = farm(stations = 1)
+        farm.server.afterSowing = {
+            farm.server.afterSowing = {}
+            farm.server.closedPlaces += "st0"
+            farm.server.kick("Timed out")
+        }
+        farm.bot.start()
+        farm.runUntil("station sautée", maxMinutes = 60) { "agribot.log.session_done" in farm.journalKeys() }
+        assertEquals(1 to 0, farm.server.stations[0].plantings to farm.core.stats.stats.total.planted, farm.report())
+        farm.server.closedPlaces.clear()
+        farm.server.places.getValue("st0").station!!.let { station -> repeat(8) { station.pour() } }
+        farm.runUntil("récolte", maxMinutes = 600) { farm.core.stats.stats.total.harvested == 1 && farm.bot.plan != null }
+        assertEquals(2 to 2, farm.server.stations[0].plantings to farm.core.stats.stats.total.planted, farm.report())
+    }
+
+    @Test
     fun `un menu ferme par le serveur pendant la recolte ne fait pas revenir a la station`() {
         val farm = farmToHarvest()
         farm.server.afterHarvest = { farm.server.forceCloseMenu() }

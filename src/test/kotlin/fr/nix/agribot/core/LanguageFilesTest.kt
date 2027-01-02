@@ -2,6 +2,7 @@ package fr.nix.agribot.core
 
 import com.google.gson.JsonParser
 import fr.nix.agribot.core.chat.Category
+import fr.nix.agribot.core.config.ChestRole
 import fr.nix.agribot.core.config.HudCorner
 import fr.nix.agribot.core.farm.Stage
 import fr.nix.agribot.core.farm.WaitReason
@@ -53,7 +54,8 @@ class LanguageFilesTest {
             names(WaitReason.entries).map { "agribot.wait.$it" } +
             names(Stage.entries).map { "agribot.stage.$it.detail" } +
             names(HudCorner.entries).map { "agribot.hud.corner.$it" } +
-            names(Category.entries).map { "agribot.category.$it" }
+            names(Category.entries).map { "agribot.category.$it" } +
+            names(ChestRole.entries).map { "agribot.chest.$it.hint" }
         assertEquals(emptyList<String>(), expected.filterNot(french::containsKey))
     }
 

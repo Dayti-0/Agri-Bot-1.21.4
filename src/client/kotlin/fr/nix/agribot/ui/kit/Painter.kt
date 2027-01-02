@@ -5,6 +5,10 @@ import net.minecraft.client.font.TextRenderer
 import net.minecraft.client.gui.DrawContext
 import net.minecraft.client.render.RenderLayer
 import net.minecraft.item.ItemStack
+import net.minecraft.util.math.RotationAxis
+import kotlin.math.atan2
+import kotlin.math.hypot
+import kotlin.math.roundToInt
 
 /** Dessine les formes et les textes de l'interface, pendant une image. */
 class Painter(val context: DrawContext, val font: TextRenderer, val mouseX: Int, val mouseY: Int, val delta: Float) {
@@ -28,6 +32,19 @@ class Painter(val context: DrawContext, val font: TextRenderer, val mouseX: Int,
         rect(x, y + 1, 1, height - 2, border)
         rect(x + width - 1, y + 1, 1, height - 2, border)
         rect(x + 1, y + 1, width - 2, height - 2, fill)
+    }
+
+    /** Trait d'un pixel, dans n'importe quelle direction */
+    fun line(fromX: Int, fromY: Int, toX: Int, toY: Int, color: Int) {
+        val across = (toX - fromX).toFloat()
+        val down = (toY - fromY).toFloat()
+        val matrices = context.matrices
+        matrices.push()
+        matrices.translate(fromX + 0.5f, fromY + 0.5f, 0f)
+        matrices.multiply(RotationAxis.POSITIVE_Z.rotation(atan2(down, across)))
+        matrices.translate(0f, -0.5f, 0f)
+        rect(0, 0, hypot(across, down).roundToInt(), 1, color)
+        matrices.pop()
     }
 
     fun text(text: String, x: Int, y: Int, color: Int, shadow: Boolean = false) {

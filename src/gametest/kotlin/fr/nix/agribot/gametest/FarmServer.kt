@@ -7,7 +7,10 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents
 import net.fabricmc.fabric.api.event.player.UseBlockCallback
 import net.fabricmc.fabric.api.event.player.UseItemCallback
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents
+import net.minecraft.block.Block
 import net.minecraft.block.Blocks
+import net.minecraft.block.ChestBlock
+import net.minecraft.block.enums.ChestType
 import net.minecraft.component.DataComponentTypes
 import net.minecraft.entity.player.PlayerEntity
 import net.minecraft.entity.player.PlayerInventory
@@ -24,10 +27,15 @@ import net.minecraft.server.MinecraftServer
 import net.minecraft.server.command.CommandManager
 import net.minecraft.server.network.ServerConfigurationNetworkHandler
 import net.minecraft.server.network.ServerPlayerEntity
+import net.minecraft.stat.StatHandler
+import net.minecraft.stat.Stats
 import net.minecraft.text.Text
 import net.minecraft.util.ActionResult
 import net.minecraft.util.Hand
+import net.minecraft.util.Identifier
 import net.minecraft.util.math.BlockPos
+import net.minecraft.util.math.Vec3d
+import kotlin.math.atan2
 
 /**
  * Serveur Minecraft local qui imite le serveur de jeu : identification, hub, homes, coffres et stations de croissance.
@@ -38,7 +46,8 @@ import net.minecraft.util.math.BlockPos
  * À créer avant de lancer le serveur, et à consulter seulement depuis son thread.
  */
 class FarmServer(private val texts: ServerTexts = ServerTexts()) {
-    class Station(val block: BlockPos) {
+    /** @param pot Le pot de fleurs, qui est la station. Une plante s'y montre tant qu'elle pousse. */
+    class Station(val pot: BlockPos) {
         var isPlanted = true
         var isReady = true
         var water = 0
@@ -51,16 +60,29 @@ class FarmServer(private val texts: ServerTexts = ServerTexts()) {
         }
     }
 
+    /** Endroit où mène un home. Le joueur y arrive tourné vers un bloc. */
+    private class Home(val feet: Vec3d, val target: Vec3d)
+
     val stations = LinkedHashMap<String, Station>()
-    private val chests = LinkedHashMap<String, BlockPos>()
+    private val chests = LinkedHashMap<String, List<BlockPos>>()
+    private val homes = LinkedHashMap<String, Home>()
+
+    /** Laisser voler le joueur : il arrive aux homes en l'air */
+    var letsFly = false
 
     /** Commandes reçues, sans le « / » */
     val commands = mutableListOf<String>()
 
     private lateinit var server: MinecraftServer
-    private var isAtFarm = false
+    private var place = Place.HUB
     private var isLoggedIn = false
     private var isChangingServer = false
+
+    /** Serveurs du réseau, dans l'ordre où le joueur y passe */
+    private enum class Place { LOGIN_SERVER, HUB, FARM }
+
+    /** Commencer par un serveur réservé à l'identification, comme SurvivalWorld. Sinon, elle se fait au hub. */
+    var hasLoginServer = false
 
     /** Donner au joueur qui s'identifie une carte à recopier. Repasser à false quand il l'a fait. */
     var asksCaptcha = false
@@ -72,6 +94,11 @@ class FarmServer(private val texts: ServerTexts = ServerTexts()) {
     /** Affaires du joueur sur le serveur de jeu, gardées quand il part */
     var farmInventory: List<ItemStack> = emptyList()
         private set
+
+    private var statistics: StatHandler? = null
+
+    /** Ce que le jeu avait compté pour le joueur la dernière fois qu'il est parti, par exemple ses blessures */
+    fun counted(statistic: Identifier): Int = statistics?.getStat(Stats.CUSTOM, statistic) ?: 0
 
     val player: ServerPlayerEntity? get() = server.playerManager.playerList.firstOrNull()
 
@@ -99,7 +126,7 @@ class FarmServer(private val texts: ServerTexts = ServerTexts()) {
         ServerPlayConnectionEvents.DISCONNECT.register { handler, _ -> if (isOurs(handler.player)) leave(handler.player) }
         ServerTickEvents.END_SERVER_TICK.register { runPlannedActions() }
         UseBlockCallback.EVENT.register { player, _, hand, hit ->
-            val station = stations.values.find { it.block == hit.blockPos }
+            val station = stations.values.find { it.pot == hit.blockPos }
             if (player is ServerPlayerEntity && isOurs(player) && station != null) useStation(player, hand, station) else ActionResult.PASS
         }
         UseItemCallback.EVENT.register { player, _, hand ->
@@ -116,23 +143,61 @@ class FarmServer(private val texts: ServerTexts = ServerTexts()) {
         this.server = server
     }
 
-    /** Une station se trouve devant le joueur à l'arrivée de son home */
-    fun addStation(name: String): Station {
-        val block = BlockPos(stations.size * 6, GROUND + 1, 3)
-        server.overworld.setBlockState(block, Blocks.HAY_BLOCK.defaultState)
-        return Station(block).also { stations[name] = it }
+    /** Pose un bloc comme le ferait un joueur : une clôture se relie à ses voisines */
+    fun put(block: Block, vararg spots: BlockPos) = spots.forEach { spot ->
+        server.overworld.setBlockState(spot, Block.postProcessState(block.defaultState, server.overworld, spot))
     }
 
+    fun blockAt(spot: BlockPos): Block = server.overworld.getBlockState(spot).block
+
+    fun addHome(name: String, feet: BlockPos, target: BlockPos, targetHeight: Double = POT_MIDDLE) {
+        homes[name] = Home(Vec3d.ofBottomCenter(feet), Vec3d.ofBottomCenter(target).add(0.0, targetHeight, 0.0))
+    }
+
+    fun addStation(name: String, pot: BlockPos) {
+        stations[name] = Station(pot).also(::show)
+    }
+
+    /** Station seule, devant laquelle mène son propre home */
+    fun addStation(name: String) {
+        val pot = BlockPos(stations.size * 6, GROUND, 3)
+        addHome(name, pot.north(2), pot)
+        addStation(name, pot)
+    }
+
+    private fun show(station: Station) = put(if (station.isPlanted) Blocks.POTTED_FERN else Blocks.FLOWER_POT, station.pot)
+
+    /** Coffre devant lequel mène un home, loin des stations */
     fun addChest(name: String, vararg items: ItemStack) {
         val block = BlockPos(chests.size * 6, GROUND + 1, 203)
-        server.overworld.setBlockState(block, Blocks.CHEST.defaultState)
-        chests[name] = block
-        items.forEachIndexed { slot, stack -> chest(name).setStack(slot, stack) }
+        put(Blocks.CHEST, block)
+        addHome(name, block.add(0, -1, -2), block, targetHeight = 0.5)
+        keepChest(name, listOf(block), items)
     }
 
-    private fun chest(name: String) = server.overworld.getBlockEntity(chests.getValue(name)) as Inventory
+    /** Coffre ou tonneau sans home à lui */
+    fun putChest(name: String, block: Block, spot: BlockPos, vararg items: ItemStack) {
+        put(block, spot)
+        keepChest(name, listOf(spot), items)
+    }
 
-    fun countInChest(name: String, vararg items: Item): Int = (0 until 27).map { chest(name).getStack(it) }.filter { it.item in items }.sumOf { it.count }
+    /** Grand coffre, à partir de sa moitié ouest */
+    fun putDoubleChest(name: String, west: BlockPos, vararg items: ItemStack) {
+        put(Blocks.CHEST, west.east())
+        // La première moitié se joint à celle-ci, comme lorsqu'un joueur la pose
+        server.overworld.setBlockState(west, Blocks.CHEST.defaultState.with(ChestBlock.CHEST_TYPE, ChestType.LEFT))
+        keepChest(name, listOf(west, west.east()), items)
+    }
+
+    private fun keepChest(name: String, spots: List<BlockPos>, items: Array<out ItemStack>) {
+        chests[name] = spots
+        items.forEachIndexed { slot, stack -> halves(name).first().setStack(slot, stack) }
+    }
+
+    private fun halves(name: String) = chests.getValue(name).map { server.overworld.getBlockEntity(it) as Inventory }
+
+    fun countInChest(name: String, vararg items: Item): Int =
+        halves(name).flatMap { half -> (0 until half.size()).map(half::getStack) }.filter { it.item in items }.sumOf { it.count }
 
     /** Affaires données au joueur à sa prochaine arrivée sur le serveur de jeu */
     fun give(vararg items: ItemStack) {
@@ -158,22 +223,22 @@ class FarmServer(private val texts: ServerTexts = ServerTexts()) {
     }
 
     private fun arrive(player: ServerPlayerEntity) {
+        if (!isChangingServer) place = if (hasLoginServer) Place.LOGIN_SERVER else Place.HUB
         isChangingServer = false
         player.inventory.clear()
-        if (isAtFarm) {
-            farmInventory.forEachIndexed { slot, stack -> player.inventory.setStack(slot, stack.copy()) }
-            stand(player, BlockPos(0, GROUND, 100))
-        } else {
-            player.inventory.setStack(4, ItemStack(Items.COMPASS))
-            stand(player, BlockPos(0, GROUND, -100))
-            tell(player, "Bienvenue ! Connecte-toi avec /login")
+        when (place) {
+            Place.LOGIN_SERVER -> Unit
+            Place.HUB -> player.inventory.setStack(4, ItemStack(Items.COMPASS))
+            Place.FARM -> farmInventory.forEachIndexed { slot, stack -> player.inventory.setStack(slot, stack.copy()) }
         }
+        stand(player, if (place == Place.FARM) FARM_SPAWN else HUB_SPAWN)
+        tell(player, if (isLoggedIn) "Bienvenue !" else "Bienvenue ! Connecte-toi avec /login")
     }
 
     private fun leave(player: ServerPlayerEntity) {
+        statistics = player.statHandler
         if (isChangingServer) return
-        if (isAtFarm) keepInventory(player)
-        isAtFarm = false
+        if (place == Place.FARM) keepInventory(player)
         isLoggedIn = false
     }
 
@@ -185,17 +250,19 @@ class FarmServer(private val texts: ServerTexts = ServerTexts()) {
         isLoggedIn = password == PASSWORD
         tell(player, if (isLoggedIn) "Connexion réussie" else "Mauvais mot de passe")
         if (asksCaptcha) player.inventory.setStack(0, ItemStack(Items.FILLED_MAP))
+        // Assez lent pour que le bot ait à attendre
+        if (isLoggedIn && place == Place.LOGIN_SERVER) later(80) { if (!player.isDisconnected) changeServer(player, Place.HUB) }
     }
 
     /** Renvoie le joueur au hub, comme quand le serveur de jeu redémarre */
-    fun sendToHub() = changeServer(player!!, toFarm = false)
+    fun sendToHub() = changeServer(player!!, Place.HUB)
 
     /** Comme un proxy : le client garde sa connexion, mais son monde disparaît le temps du passage */
-    private fun changeServer(player: ServerPlayerEntity, toFarm: Boolean) {
+    private fun changeServer(player: ServerPlayerEntity, destination: Place) {
         player.closeHandledScreen()
-        if (isAtFarm) keepInventory(player)
+        if (place == Place.FARM) keepInventory(player)
         isChangingServer = true
-        isAtFarm = toFarm
+        place = destination
         player.networkHandler.reconfigure()
         later(40) {
             server.networkIo!!.connections.map { it.packetListener }.filterIsInstance<ServerConfigurationNetworkHandler>().forEach { it.sendConfigurations() }
@@ -205,23 +272,29 @@ class FarmServer(private val texts: ServerTexts = ServerTexts()) {
     // ------------------------------------------------------------ commandes
 
     private fun goHome(player: ServerPlayerEntity, name: String) {
-        val block = stations[name]?.block ?: chests[name]
-        if (!isAtFarm || block == null) return tell(player, "Le home $name n'existe pas")
+        val home = homes[name]
+        if (place != Place.FARM || home == null) return tell(player, "Le home $name n'existe pas")
         later(20) {
             if (player.isDisconnected) return@later
             player.closeHandledScreen()
-            stand(player, BlockPos(block.x, GROUND, block.z - 2))
+            player.abilities.allowFlying = letsFly
+            player.abilities.flying = letsFly
+            player.sendAbilitiesUpdate()
+            stand(player, if (letsFly) Home(home.feet.add(0.0, 1.0, 0.0), home.target) else home)
             tell(player, "§a${texts.ownTeleport} $name")
         }
     }
 
-    /** Le joueur regarde droit devant lui, vers le bloc du home */
-    private fun stand(player: ServerPlayerEntity, feet: BlockPos) =
-        player.networkHandler.requestTeleport(feet.x + 0.5, feet.y.toDouble(), feet.z + 0.5, 0f, 0f)
+    private fun stand(player: ServerPlayerEntity, home: Home) {
+        val look = home.target.subtract(home.feet.add(0.0, player.standingEyeHeight.toDouble(), 0.0))
+        val yaw = Math.toDegrees(atan2(-look.x, look.z))
+        val pitch = Math.toDegrees(-atan2(look.y, look.horizontalLength()))
+        player.networkHandler.requestTeleport(home.feet.x, home.feet.y, home.feet.z, yaw.toFloat(), pitch.toFloat())
+    }
 
     private fun fillBuckets(player: ServerPlayerEntity) {
         val held = player.mainHandStack
-        if (!isAtFarm || !held.isOf(Items.BUCKET)) return tell(player, "Aucun seau à remplir")
+        if (place != Place.FARM || !held.isOf(Items.BUCKET)) return tell(player, "Aucun seau à remplir")
         // Sur ce serveur, les seaux pleins s'empilent aussi
         player.setStackInHand(Hand.MAIN_HAND, ItemStack(Items.WATER_BUCKET, held.count).apply { set(DataComponentTypes.MAX_STACK_SIZE, 16) })
     }
@@ -261,6 +334,7 @@ class FarmServer(private val texts: ServerTexts = ServerTexts()) {
         station.isPlanted = true
         station.isReady = false
         station.plantings++
+        show(station)
     }
 
     private fun openStation(player: ServerPlayerEntity, station: Station) {
@@ -269,6 +343,7 @@ class FarmServer(private val texts: ServerTexts = ServerTexts()) {
             if (fruit == Items.MELON && station.isPlanted) {
                 station.isPlanted = false
                 station.harvests++
+                show(station)
                 menu.setStack(MENU_SLOT, ItemStack.EMPTY)
             }
         }
@@ -277,7 +352,7 @@ class FarmServer(private val texts: ServerTexts = ServerTexts()) {
     private fun useItem(player: ServerPlayerEntity, hand: Hand): ActionResult {
         val held = player.getStackInHand(hand)
         when {
-            held.isOf(Items.COMPASS) -> if (isLoggedIn && !isAtFarm) openMenu(player, "Serveurs", Items.NETHERITE_AXE) { later(5) { changeServer(player, toFarm = true) } }
+            held.isOf(Items.COMPASS) -> if (isLoggedIn && place == Place.HUB) openMenu(player, "Serveurs", Items.NETHERITE_AXE) { later(5) { changeServer(player, Place.FARM) } }
             // Personne ne verse d'eau dans ce monde
             held.isOf(Items.WATER_BUCKET) || held.isOf(Items.BUCKET) -> player.currentScreenHandler.syncState()
             else -> return ActionResult.PASS
@@ -306,5 +381,8 @@ class FarmServer(private val texts: ServerTexts = ServerTexts()) {
         const val BUCKETS_TO_FILL = 3
         private const val MENU_SLOT = 13
         private const val SLOTS = 36
+        private const val POT_MIDDLE = 3 / 16.0
+        private val HUB_SPAWN = Home(Vec3d(0.5, GROUND.toDouble(), -99.5), Vec3d(0.5, GROUND + 1.6, 0.0))
+        private val FARM_SPAWN = Home(Vec3d(0.5, GROUND.toDouble(), 100.5), Vec3d(0.5, GROUND + 1.6, 200.0))
     }
 }
