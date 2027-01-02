@@ -161,6 +161,25 @@ class ChestSurveyTest {
     }
 
     @Test
+    fun `du haut d'une terrasse d'ou il ne sait pas redescendre, il repasse par le home`() {
+        // Le bot monte une marche au ras de la lave, mais n'en descend pas
+        val world = server.world
+        world.put(FakeBlock.STONE, 212..224, 64..64, 0..12)
+        for (x in 211..225) for (z in -1..13) if (x == 211 || x == 225 || z == -1 || z == 13) world.put(FakeBlock.LAVA, Spot(x, 64, z))
+        world.remove(Spot(211, 64, 6))
+        val high = listOf(Spot(213, 65, 8), Spot(218, 65, 6))
+        high.forEach { server.addPot(it) }
+        val seeds = Spot(204, 64, 12)
+        server.putChest(bucketSpot, items = arrayOf(FakeServer.buckets(16)))
+        server.putChest(seeds, items = arrayOf(Farm.seeds()))
+        farm.configure()
+        findAll()
+        assertEquals(pots + high, farm.core.settings.stations.single().pots.map { it.spot }, farm.report())
+        assertEquals(setOf(Chest("ferme", bucketSpot, buckets = true), Chest("ferme", seeds, seeds = true)), found.toSet(), farm.report())
+        assertEquals(listOf("ferme", "ferme"), farm.homes(), farm.report())
+    }
+
+    @Test
     fun `un petit coffre connu devenu grand n'est pas compte deux fois`() {
         val second = bucketSpot.copy(z = 0)
         server.putChest(second, bucketSpot, items = arrayOf(FakeServer.buckets(16)))

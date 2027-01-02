@@ -18,7 +18,8 @@ class ChestVisits(private val controls: Controls, private val walker: Walker) {
         false
     }
 
-    private suspend fun goTo(depot: Depot): Boolean {
+    /** Se place devant un coffre. Le bot repasse par le home s'il n'y arrive pas d'où il est : il ne sait pas descendre partout où il monte. */
+    suspend fun goTo(depot: Depot): Boolean {
         val spot = depot.spot ?: return controls.teleport(depot.home)
         if (isNearby(depot, spot) && reach(spot)) return true
         if (!controls.teleport(depot.home)) return false
@@ -35,8 +36,8 @@ class ChestVisits(private val controls: Controls, private val walker: Walker) {
         return home == depot.home || (game.position?.distanceTo(spot.chestCenter) ?: return false) <= CHEST_WALK
     }
 
-    /** Se place devant un coffre. @return false s'il n'y est plus ou si aucun chemin n'y mène */
-    suspend fun reach(spot: Spot): Boolean {
+    /** @return false si le coffre n'y est plus ou si aucun chemin n'y mène */
+    private suspend fun reach(spot: Spot): Boolean {
         val chest = game.terrain.containerAt(spot) ?: return false
         return walker.reach(Target.chest(chest))
     }

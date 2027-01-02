@@ -283,7 +283,7 @@
 	"agribot.chest.both": "buckets and seeds",
 	"agribot.chest.drained": "A hopper empties this chest. Pick the one it fills instead.",
 	"agribot.chests.near": "Chests near the stations",
-	"agribot.chests.near.hint": "The bot walks there. It finds them together with the stations, or with the button below. You can also open a chest and click “Buckets” or “Seeds” on its left. A chest without any role is ignored.",
+	"agribot.chests.near.hint": "The bot walks there. It finds them together with the stations, or with the button below. You can also open one and click “Buckets” or “Seeds” on its left. A chest without any role is ignored.",
 	"agribot.chests.near.chest": "Chest %s",
 	"agribot.chests.near.from": "From home %s",
 	"agribot.chests.near.home": "Home near the chests",

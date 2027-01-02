@@ -3,6 +3,7 @@ package fr.nix.agribot.core.bot
 import fr.nix.agribot.core.Msg
 import fr.nix.agribot.core.config.Chest
 import fr.nix.agribot.core.config.ChestsFound
+import fr.nix.agribot.core.config.Depot
 import fr.nix.agribot.core.config.at
 import fr.nix.agribot.core.game.Box
 import fr.nix.agribot.core.game.Container
@@ -77,7 +78,7 @@ class ChestFinder(
         val start = game.position ?: return contents
         shortestWalk(start, containers.map { it.spot }).forEachIndexed { index, spot ->
             report(msg("agribot.task.survey_chests", home, index + 1, containers.size))
-            val content = if (visits.reach(spot)) look() else null
+            val content = if (visits.goTo(Depot(home, spot))) look() else null
             if (content != null) contents[containers.first { it.spot == spot }] = content else closed.add(spot)
         }
         if (closed.isNotEmpty()) journal.warn("agribot.log.chests_unreachable", home, closed.joinToString())

@@ -358,6 +358,7 @@ class FarmGameTest {
     /** Le matin, le bot range ses seaux à côté des stations. L'après-midi, il les reprend. Les graines aussi sont à deux pas. */
     private fun ClientGameTestContext.chestsOnFoot(server: TestDedicatedServerContext) {
         fun setMorning(isMorning: Boolean) = onClient {
+            core.bot.stop()
             val buckets = BucketSettings(target = 8, singleInMorning = isMorning, singleStart = 0, singleEnd = 24 * 60 - 1)
             core.save(core.settings.copy(stations = listOf(horseshoe.station), chests = horseshoe.chests.toList(), homes = Homes(buckets = ""), buckets = buckets))
         }
