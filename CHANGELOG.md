@@ -1,5 +1,20 @@
 # Nouveautés
 
+## 2.2.0
+
+### Nouveau
+
+- **Des coffres à côté des stations.** Le bot y va à pied, sans `/home` : il y range ses seaux du matin, les y reprend l'après-midi, et y prend ses graines. Un seul coffre peut servir aux deux.
+- **Ils se trouvent tout seuls.** « Repérer les stations » ouvre aussi les coffres voisins et reconnaît ceux des seaux et des graines. « Repérer les coffres », dans la page Coffres, ne cherche qu'eux.
+- **Ou vous les choisissez**, avec les boutons « Seaux » et « Graines » à gauche d'un coffre ouvert près des stations.
+- **Graines reconnues à leur nom.** Neuf plantes partagent les graines de blé. Quand le serveur a écrit le nom de la plante sur une graine, le bot ne la confond plus avec une autre.
+
+### Changé
+
+- Les coffres qui ont leur propre home servent quand ceux des stations ne suffisent pas. Rien ne change si vous n'en avez pas d'autres.
+- Un coffre vidé par un entonnoir n'est jamais choisi tout seul pour les seaux, et son écran vous prévient.
+- S'il reste des seaux en trop le matin, parce qu'aucun coffre n'a pu les prendre, le journal le dit.
+
 ## 2.1.1
 
 ### Corrigé

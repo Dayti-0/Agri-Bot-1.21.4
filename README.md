@@ -23,7 +23,7 @@ Le panneau s'ouvre avec la touche **J** en jeu, ou avec le bouton **AgriBot** de
 
 1. **Stations** : le nom du home de chaque station, dans l'ordre de visite. « Ajouter une série » crée d'un coup `station1` à `station12`. Des stations côte à côte ? [Un seul home suffit](#des-stations-côte-à-côte).
 2. **Culture** : la plante, le boost et la durée de l'eau.
-3. **Coffres** : le home du coffre à seaux, et celui du coffre à graines si vous en avez un.
+3. **Coffres** : ceux des seaux et des graines. Posés près des stations, [le bot les trouve et y va à pied](#des-coffres-près-des-stations). Ailleurs, chacun a son propre home.
 4. **Connexion** : le mot de passe de `/login`.
 5. **Accueil** : « Démarrer ».
 
@@ -65,6 +65,21 @@ Le bot s'y téléporte et cherche les pots de fleurs jusqu'à 24 blocs autour de
 - Après avoir ajouté ou déplacé une station, cliquez sur « Repérer à nouveau ».
 - Une station isolée garde son propre home.
 
+### Des coffres près des stations
+
+Posez à côté des stations un coffre pour les seaux et un pour les graines, ou un seul pour les deux. Le bot y va à pied, sans `/home`. Le matin, il y range les seaux qu'il a en trop ; l'après-midi, il les y reprend.
+
+**Le bot les trouve seul.** « Repérer les stations » ouvre aussi les coffres et les tonneaux à moins de 8 blocs du home ou d'une station. Celui qui contient des seaux devient le coffre à seaux, celui qui contient des graines le coffre à graines. Si aucun ne contient de seaux, le coffre vide le plus proche les recevra. Pour ne chercher que les coffres : page **Coffres**, « Repérer les coffres ».
+
+**Ou vous les choisissez.** Ouvrez un coffre : à sa gauche, cliquez sur « Seaux » ou sur « Graines ». Les boutons apparaissent jusqu'à 24 blocs d'une station repérée, ou du dernier home où vous êtes allé.
+
+![Les boutons à gauche d'un coffre](docs/images/coffre.jpg)
+
+- La page Coffres montre la liste. Un coffre sans aucun rôle est ignoré, même quand le bot cherche à nouveau.
+- Un entonnoir sous un coffre le vide : le bot n'y retrouverait pas ses seaux. Choisissez plutôt le coffre que cet entonnoir remplit.
+- Plusieurs plantes se sèment avec le même objet, des graines de blé par exemple. Si le serveur a écrit le nom de la plante dessus, le bot ne prend que la bonne.
+- Les coffres qui ont leur propre home servent encore, quand les coffres voisins ne suffisent pas ou ne sont pas accessibles.
+
 ### Ce qu'il fait tout seul
 
 - Il récolte les stations prêtes en même temps pendant un seul passage. Une station décalée a son propre passage.
@@ -87,6 +102,7 @@ Le bot s'y téléporte et cherche les pots de fleurs jusqu'à 24 blocs autour de
 | Captcha | Il vous appelle et attend votre réponse. |
 | Compte connecté ailleurs | Il se met en pause. |
 | Plus de graines | Il s'arrête et vous prévient. |
+| Un coffre à seaux inaccessible | Il essaie le suivant, puis travaille avec les seaux qu'il a. |
 | Vous êtes dans un autre monde | Il vous prévient et attend que vous en sortiez. |
 
 ## Réponses automatiques

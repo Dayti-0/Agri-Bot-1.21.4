@@ -4,7 +4,7 @@ import fr.nix.agribot.core.TextMatch
 import fr.nix.agribot.core.game.Item
 
 /**
- * Lit ce que le serveur a écrit sur une graine. Dix plantes ont des graines de blé, cinq des graines de citrouille :
+ * Lit ce que le serveur a écrit sur une graine. Neuf plantes ont des graines de blé, cinq des graines de citrouille :
  * dans un coffre où elles sont mélangées, seul leur nom les distingue.
  */
 object SeedLabels {
