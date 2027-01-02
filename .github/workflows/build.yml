@@ -35,12 +35,6 @@ jobs:
       - name: Empreinte du mod
         run: sha256sum build/libs/*.jar
 
-      - name: Copie du mod (temporaire)
-        run: |
-          echo "MODJAR"
-          base64 -w 4000 build/libs/agribot-2.2.0.jar | sed 's/^/B64 /'
-          echo "FINMODJAR"
-
       - uses: actions/upload-artifact@v7
         with:
           name: agribot
@@ -63,20 +57,6 @@ jobs:
 
       - name: Lancer le jeu avec le mod compilé
         run: ./gradlew runProductionGameTest
-
-      - name: Captures (temporaire)
-        if: always()
-        run: |
-          sudo apt-get install -y -qq imagemagick >/dev/null 2>&1 || true
-          for f in $(find build/run/productionGameTest/screenshots -name '*.png' | sort); do
-            case "$f" in
-              *coffre*|*chests*|*reperage*|*echec*) convert "$f" -resize '1280x1280>' -quality 80 /tmp/c.jpg ;;
-              *) continue ;;
-            esac
-            echo "CAPTURE $(basename "$f" .png)"
-            base64 -w 4000 /tmp/c.jpg | sed 's/^/B64 /'
-            echo "FINCAPTURE"
-          done
 
       - uses: actions/upload-artifact@v7
         if: always()
